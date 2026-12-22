@@ -1,0 +1,50 @@
+@import "tailwindcss" source("./");
+
+body {
+  margin: 0;
+  background: #f7f5ed;
+  color: #113e37;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.account-form fieldset {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.account-form label:not(.inline-flex) {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.account-form :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  border: 1px solid #829893;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.75rem;
+}
+
+.account-form .allergen-options {
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+}
+
+.account-primary {
+  justify-self: start;
+  border-radius: 2rem;
+  background: #113e37;
+  padding: 0.6rem 1rem;
+  color: white;
+  font-weight: 600;
+}
+
+.account-link {
+  color: #15524a;
+  text-decoration: underline;
+}
+
+.account-primary:focus-visible,
+.account-link:focus-visible {
+  outline: 3px solid #147669;
+  outline-offset: 3px;
+}

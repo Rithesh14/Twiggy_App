@@ -1,0 +1,69 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "css": { "parser": { "tailwindDirectives": true } },
+  "files": {
+    "includes": [
+      "*.ts",
+      "*.json",
+      "apps/**",
+      "packages/**",
+      "tests/**",
+      "!!**/dist",
+      "!!**/node_modules",
+      "!!.local",
+      "!!.pytest_cache",
+      "!!.ruff_cache",
+      "!!.venv",
+      "!!**/__pycache__",
+      "!!1797832421911-twiggy_genie_v1",
+      "!!Twiggy-Genie-Kit-v2"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noImportCycles": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["packages/agent/**", "apps/web/src/**", "packages/contracts/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@twiggy/commerce",
+                      "@twiggy/db",
+                      "@twiggy/server",
+                      "**/commerce/**",
+                      "**/db/**",
+                      "**/server/**",
+                      "drizzle-orm",
+                      "drizzle-orm/**",
+                      "postgres",
+                      "@supabase/supabase-js"
+                    ],
+                    "message": "Use the public contracts and the authenticated HTTP boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

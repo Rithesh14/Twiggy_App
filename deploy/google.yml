@@ -1,0 +1,7 @@
+# Explicit opt-in overlay for the local demo. Never inject these into a build or browser.
+services:
+  api:
+    environment:
+      GENIE_LIVE: "true"
+      GENIE_GOOGLE_MODEL: ${GENIE_GOOGLE_MODEL:?Set an approved server-side model}
+      GENIE_GOOGLE_KEY: ${GENIE_GOOGLE_KEY:?Set a server-side key}

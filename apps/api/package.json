@@ -1,0 +1,7 @@
+{
+  "name": "@twiggy/api",
+  "private": true,
+  "scripts": {
+    "dev": "uv run --directory ../.. --frozen python -m apps.api"
+  }
+}

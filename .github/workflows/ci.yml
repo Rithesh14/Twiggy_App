@@ -1,0 +1,45 @@
+name: Verify
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Install pinned uv in an isolated environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv-tools"
+          "$RUNNER_TEMP/uv-tools/bin/python" -m pip install uv==0.14.0
+          echo "$RUNNER_TEMP/uv-tools/bin" >> "$GITHUB_PATH"
+      - name: Install the locked Python environment
+        run: |
+          uv python install 3.13.18
+          uv lock --check
+          uv sync --frozen
+      - name: Check Python, frontend and runtime bundle
+        run: pnpm check
+      - name: Build the single-origin image from the release ZIP
+        run: docker build -f deploy/Dockerfile -t twiggy-genie:ci dist
+      - run: docker compose -p twiggy-phase45 -f tests/integration/compose.yml up -d
+      - name: Verify migrations, FastAPI, MCP and cross-process behavior
+        run: pnpm test:integration
+        env:
+          TWIGGY_MCP_HTTPS: "1"
+      - run: pnpm exec playwright install --with-deps chromium --only-shell
+      - name: Verify the React client against FastAPI
+        run: pnpm test:e2e
+        env:
+          TWIGGY_ACCOUNT_E2E: "1"
+      - if: always()
+        run: docker compose -p twiggy-phase45 -f tests/integration/compose.yml down

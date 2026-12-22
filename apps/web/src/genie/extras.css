@@ -1,0 +1,67 @@
+.genie dialog.extras {
+  margin: auto;
+  border-radius: 22px;
+  width: min(94vw, 550px);
+  max-width: 550px;
+  padding: clamp(16px, 4vw, 28px);
+  overscroll-behavior: contain;
+}
+.extras :where(p, .choices, label, .review, .group-line, details) {
+  margin: 14px 0;
+}
+.extras label {
+  display: block;
+  font-weight: 600;
+}
+.extras :is(select, input:not([type="checkbox"])) {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  border: 1px solid #b4c3b0;
+  border-radius: 10px;
+  padding: 10px;
+  background: white;
+  font: inherit;
+  color: var(--ink);
+}
+.extras summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.group-line {
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.group-line button {
+  flex-shrink: 0;
+}
+.prefs {
+  flex-wrap: wrap;
+}
+.voice {
+  padding: 6px 4px;
+  min-height: 34px;
+}
+.voice select {
+  color: var(--ink);
+  background: white;
+  border: 1px solid #b4c3b0;
+  border-radius: 18px;
+  font: inherit;
+  font-size: 0.85rem;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+@media (max-width: 600px) {
+  .prefs .link,
+  .voice small {
+    font-size: 0.78rem;
+  }
+  .prefs .choices.actions {
+    gap: 14px;
+  }
+  .prefs.spread {
+    gap: 6px;
+  }
+}

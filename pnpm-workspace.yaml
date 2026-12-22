@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+strictPeerDependencies: true
+engineStrict: true
+saveExact: true
+allowBuilds:
+  '@modelcontextprotocol/inspector': false
+minimumReleaseAgeExclude:
+  - vite@8.4.5

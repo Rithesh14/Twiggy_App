@@ -1,0 +1,80 @@
+# Local demonstration only. Use distinct credentials and managed services for any hosted use.
+name: twiggy-demo
+services:
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_PASSWORD: demo-only-owner
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ../tests/integration/auth-init.sql:/docker-entrypoint-initdb.d/01-auth.sql:ro
+      - ./demo-init.sql:/docker-entrypoint-initdb.d/02-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+  auth:
+    image: supabase/gotrue:v2.183.0@sha256:9e067aef92d24f02ccd4415293cf6cbba23fb1172fc3c2209249ebbbcf3250d0
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3010:3000"
+    environment:
+      GOTRUE_API_HOST: 127.0.0.1
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://127.0.0.1:9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:twiggy-test-auth@db:5432/postgres?sslmode=disable
+      GOTRUE_DB_NAMESPACE: auth
+      GOTRUE_SITE_URL: http://127.0.0.1:3010
+      GOTRUE_JWT_SECRET: local-twiggy-demo-only-disposable-signing-key
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+  setup:
+    image: twiggy-genie:local
+    build:
+      context: ../dist
+      dockerfile: ../deploy/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://postgres:demo-only-owner@db:5432/postgres
+      CATALOGUE_DIR: /catalogue
+    volumes:
+      - type: bind
+        source: ${CATALOGUE_DIR:-../1797832421911-twiggy_genie_v1/twiggy_genie_v1}
+        target: /catalogue
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      disable: true
+    command: ["sh", "-ec", "alembic upgrade head && alembic check && python -m apps.api.seed"]
+  api:
+    image: twiggy-genie:local
+    pull_policy: never
+    # Share loopback with Auth so the only browser port is the FastAPI listener.
+    network_mode: service:auth
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      auth:
+        condition: service_started
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 25s
+    environment:
+      DATABASE_URL: postgresql://twiggy_demo:demo-only-runtime@db:5432/postgres
+      SUPABASE_AUTH_URL: http://127.0.0.1:9999
+      SUPABASE_PUBLIC_KEY: standalone-local-auth
+      WEB_ORIGIN: http://127.0.0.1:3010
+      GENIE_LIVE: "false"
+      TWIGGY_CLOCK_IST: "19:00"
+volumes:
+  data:

@@ -1,0 +1,43 @@
+[
+  { "method": "GET", "path": "/healthz", "status": 200, "result": { "status": "ok" } },
+  {
+    "method": "GET",
+    "path": "/api/auth/session",
+    "status": 200,
+    "result": { "authenticated": false }
+  },
+  {
+    "method": "GET",
+    "path": "/api/profile",
+    "status": 401,
+    "result": { "error": "AUTHENTICATION_REQUIRED" }
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/signup",
+    "body": {},
+    "status": 400,
+    "result": { "error": "INVALID_SIGNUP" }
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "body": {},
+    "status": 400,
+    "result": { "error": "INVALID_LOGIN" }
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/confirm",
+    "body": {},
+    "status": 400,
+    "result": { "error": "INVALID_CODE" }
+  },
+  {
+    "method": "POST",
+    "path": "/api/eval/token",
+    "body": { "city": "Pune", "diet": "veg", "budget": 500, "allergens": ["nuts"] },
+    "status": 400,
+    "result": { "error": "INVALID_PROFILE" }
+  }
+]

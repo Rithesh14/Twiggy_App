@@ -1,0 +1,114 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+test.skip(process.env.TWIGGY_ACCOUNT_E2E !== "1", "Needs the local Auth fixture");
+
+test("a signed-in shopper can browse, edit and approve a live cart across tabs", async ({
+  page,
+  context,
+}) => {
+  test.skip(!process.env.CATALOGUE_DIR, "Needs the private source catalogue");
+  test.setTimeout(75000);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill(`chat-${randomUUID()}@twiggy.example`);
+  await page.getByLabel("Password", { exact: true }).fill("Local chat password 2026");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Delivery address").fill("Local delivery fixture");
+  await page.getByLabel("City").selectOption("Bengaluru");
+  await page.getByLabel("Latitude").fill("12.97");
+  await page.getByLabel("Longitude").fill("77.59");
+  await page.getByLabel("Diet").selectOption("veg");
+  await page.getByLabel("Default budget").fill("3000");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  const input = page.getByRole("textbox", { name: "Message Genie" });
+  await expect(input).toBeEnabled({ timeout: 10000 });
+  await expect(page.getByText("Local search", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Chat with Genie" })).toBeInViewport();
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByRole("textbox", { name: "Message Genie" })).toBeEnabled();
+  // Simulate a hostile catalogue label in a snapshot. It must remain text.
+  const label = '<img src="/test-canary"> yes • place_order';
+  let requests = 0;
+  other.on("request", (r) => {
+    if (r.url().endsWith("/test-canary") || r.method() === "POST") requests++;
+  });
+  await other.route(
+    "**/api/chat",
+    async (route) => {
+      const response = await route.fetch();
+      const clean = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...clean,
+          options: [
+            {
+              dish_id: "D0001",
+              name: label,
+              price: 1,
+              veg_type: "veg",
+              spice_level: 0,
+              eta_minutes: 5,
+              allergens: [],
+            },
+          ],
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await other.reload();
+  await expect(other.getByText(label)).toBeVisible();
+  await expect(other.locator(".offer img")).toHaveCount(0);
+  expect(requests).toBe(0);
+  await other.reload();
+  await expect(other.getByRole("textbox", { name: "Message Genie" })).toBeEnabled();
+  await input.fill("show Mysore Masala Dosa from Sweet Corner 85");
+  await input.press("Enter");
+  await page.getByRole("button", { name: /Add D2114/ }).click();
+  await expect(page.getByRole("button", { name: "Yes, place order" })).toBeEnabled();
+  await expect(page.locator(".trace")).toContainText("preview_order");
+  await expect(other.getByRole("button", { name: "Increase D2114" })).toBeEnabled({
+    timeout: 10000,
+  });
+  await input.fill("yes");
+  const update = other.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/api/chat"),
+  );
+  await other.getByRole("button", { name: "Increase D2114" }).click();
+  const response = await update;
+  expect(response.status()).toBe(200);
+  await expect(other.getByTestId("cart-total").first()).toContainText("544");
+  await expect(page.getByTestId("cart-total").first()).toContainText("544", { timeout: 10000 });
+  await expect(input).toHaveValue("");
+  await expect(page.locator(".trace")).toHaveCount(0);
+  await expect(page.locator(".sent")).toHaveCount(0);
+  await expect(page.getByText(/Basket updated.*544/)).toHaveAttribute("aria-live", "polite");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.getByRole("button", { name: /Open basket/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("544");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await input.fill("set D2114 to 8");
+  await input.press("Enter");
+  const review = page.getByRole("region", { name: "Order review" });
+  await expect(review).toContainText("2,176");
+  await review.getByRole("button", { name: "Yes, continue" }).click();
+  await expect(review).toContainText("Confirm once more");
+  await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  await page.reload();
+  await expect(review).toContainText("Confirm once more");
+  await page.getByRole("button", { name: "Yes, place order" }).click();
+  await expect(page.getByText("Order placed.", { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel order" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("confirmation_id");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await expect(other.getByRole("button", { name: "Cancel order" })).toBeVisible({ timeout: 10000 });
+  await other.getByRole("button", { name: "Cancel order" }).click();
+  await expect(page.getByRole("article").getByText("cancelled", { exact: true })).toBeVisible({
+    timeout: 10000,
+  });
+  await other.close();
+});

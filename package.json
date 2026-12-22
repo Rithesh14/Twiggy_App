@@ -1,0 +1,40 @@
+{
+  "name": "@twiggy/workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
+  "scripts": {
+    "build:contracts": "pnpm --filter @twiggy/contracts build",
+    "dev": "pnpm build:contracts && pnpm --parallel --filter @twiggy/api --filter @twiggy/web dev",
+    "build": "pnpm build:api && pnpm --filter @twiggy/web... run build && uv run --frozen python -m scripts.build_release",
+    "build:api": "uv run --frozen python -m scripts.build_api",
+    "start": "uv run --frozen python -m apps.api",
+    "db:migrate": "uv run --frozen alembic upgrade head && uv run --frozen alembic check",
+    "db:seed": "uv run --frozen python -m apps.api.seed",
+    "typecheck": "pnpm build:contracts && tsc --noEmit && pnpm --filter @twiggy/web typecheck",
+    "lint": "biome lint --error-on-warnings .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "test": "pnpm test:python && pnpm test:web",
+    "test:python": "uv run --frozen python -m pytest -q -W error -m \"not integration\"",
+    "eval": "uv run --frozen python -m evals",
+    "test:integration": "uv run --frozen python -m pytest --integration -q -W error -m integration",
+    "test:e2e": "playwright test",
+    "check:python": "uv lock --check && uv run --frozen ruff check apps/api tests/python migrations scripts evals && uv run --frozen ruff format --check apps/api tests/python migrations scripts evals && uv run --frozen basedpyright",
+    "check": "pnpm check:python && pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "test:web": "pnpm build:contracts && vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/inspector": "2.20.0",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}
