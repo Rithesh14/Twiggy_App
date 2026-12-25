@@ -195,7 +195,7 @@ def test_sort_survives_followup(shop: httpx.Client):
 
 @pytest.mark.integration
 def test_location_parity(shop: httpx.Client, owner: Engine):
-    p = dict(city="Mumbai", diet="eggetarian", allergens=[], budget=1000, address="Test address")
+    p = dict(city="Bengaluru", diet="eggetarian", allergens=[], budget=1000, address="Test address")
     response = shop.put("/api/profile", json={**p, "latitude": 0, "longitude": 0})
     assert response.headers.get("X-Twiggy-Location") == "estimated"
     profile = response.json()

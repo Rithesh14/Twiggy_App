@@ -95,6 +95,14 @@ def integration_stack(request: pytest.FixtureRequest) -> None:
             if not os.getenv("CATALOGUE_DIR") and not db.scalar(
                 text("select exists(select 1 from twiggy.restaurants)")
             ):
+                centers = {
+                    "Bengaluru": (12.97, 77.59),
+                    "Chennai": (13.08, 80.27),
+                    "Delhi": (28.61, 77.21),
+                    "Hyderabad": (17.39, 78.49),
+                    "Mumbai": (19.08, 72.88),
+                    "Pune": (18.52, 73.85),
+                }
                 db.execute(
                     restaurants.insert(),
                     [
@@ -103,8 +111,8 @@ def integration_stack(request: pytest.FixtureRequest) -> None:
                             name="Test kitchen",
                             city=name,
                             cuisine="Fixture",
-                            latitude=10 + index,
-                            longitude=70 + index,
+                            latitude=centers[name][0],
+                            longitude=centers[name][1],
                             rating=4.2,
                             open_hours="10:00-23:00",
                             is_open=True,
