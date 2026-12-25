@@ -78,6 +78,8 @@ users = Table(
     metadata,
     Column("id", UUID, primary_key=True),
     Column("kind", kind, nullable=False),
+    Column("first_name", Text),
+    Column("last_name", Text),
     created(),
 )
 profiles = Table(
@@ -87,7 +89,7 @@ profiles = Table(
     Column("city", city, nullable=False),
     Column("diet", diet, nullable=False),
     Column("allergens", ARRAY(allergen), nullable=False),
-    Column("budget_paise", Integer, nullable=False),
+    Column("budget_paise", Integer),
     Column("address", Text),
     *point(),
     Column("location_source", location, nullable=False),

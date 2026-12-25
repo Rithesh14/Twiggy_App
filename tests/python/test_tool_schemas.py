@@ -14,7 +14,7 @@ from apps.api.commerce.wire import INPUTS, OUTPUTS, TOOLS, Validator
 
 def test_reviewed_discovery():
     digest = sha256(Path("docs/mcp-tools.json").read_bytes()).hexdigest()
-    assert digest == "1b45aa9e8f94ae5d144855aa731fb201845ccfe1870293cd9bdf378144f3eb9d"
+    assert digest == "f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb"
     assert [tool["name"] for tool in TOOLS] == [
         "search_restaurants",
         "get_menu",

@@ -133,6 +133,14 @@ def test_failed_receipt_preserves_cart_and_retry_key(shop: httpx.Client, owner: 
     assert cart["total"] == 4000 and cart["blockers"] == ["BUDGET_EXCEEDED"]
 
 
+def test_unlimited_profile_preserves_existing_cart_cap(shop: httpx.Client):
+    assert shop.put("/api/profile", json={**PROFILE, "budget": 200}).status_code == 200
+    assert edit(shop, "D9501")["ok"]
+    assert shop.put("/api/profile", json={**PROFILE, "budget": None}).status_code == 200
+    assert shop.get("/api/cart").json()["cart"]["effective_constraints"]["max_total"] == 200
+    assert edit(shop, "D9501")["code"] == "BUDGET_EXCEEDED"
+
+
 def test_concurrent_version_guard(shop: httpx.Client):
     with ThreadPoolExecutor(2) as pool:
         writes = [pool.submit(edit, shop, expected_version=0) for _ in range(2)]

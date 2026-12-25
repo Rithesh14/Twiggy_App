@@ -190,3 +190,17 @@ def test_catch_up_before_cancel(shop: httpx.Client, owner: Engine):
         "OUT_FOR_DELIVERY",
         "DELIVERED",
     ]
+
+
+def test_unlimited_budget_still_enforces_request_cap_and_two_step(shop: httpx.Client):
+    assert shop.put("/api/profile", json={**PROFILE, "budget": None}).status_code == 200
+    added = edit(shop, "D9506")
+    assert added["ok"] and added["cart"]["total"] == 2000.01
+    assert "max_total" not in added["cart"]["effective_constraints"]
+    assert post(shop, "preview", constraints={"max_total": 2000})["code"] == "BUDGET_EXCEEDED"
+    q = post(shop, "preview")
+    assert q["ok"] and q["requires_second_confirmation"] is True
+    first = post(shop, "place", confirmation_id=q["confirmation_id"], request_id="u1")
+    assert first["code"] == "RECONFIRM_REQUIRED" and not first["ok"]
+    placed = post(shop, "place", confirmation_id=first["confirmation_id"], request_id="u2")
+    assert placed["ok"] and placed["order"]["status"] == "PLACED"

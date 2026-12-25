@@ -130,7 +130,12 @@ def owner() -> Iterator[Engine]:
 
 
 @contextmanager
-def serve(command: list[str], *, tls: ssl.SSLContext | None = None) -> Generator[str]:
+def serve(
+    command: list[str],
+    *,
+    tls: ssl.SSLContext | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> Generator[str]:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -147,6 +152,8 @@ def serve(command: list[str], *, tls: ssl.SSLContext | None = None) -> Generator
         "SUPABASE_AUTH_URL": AUTH,
         "SUPABASE_PUBLIC_KEY": "standalone-local-auth",
     }
+    if extra_env:
+        env.update(extra_env)
     with subprocess.Popen(command, env=env) as process:
         try:
             with httpx.Client(trust_env=False, timeout=1, verify=tls or True) as client:

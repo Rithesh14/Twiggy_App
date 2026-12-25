@@ -157,6 +157,8 @@ def place(
     oid = None
     if active["stage"] == 1 and reviewed.total > 200000:
         fresh = delegated or token_urlsafe(32)
+        if fresh == q["confirmation_id"]:
+            return invalidate("CONFIRMATION_INVALID")
         db.execute(
             update(quotes)
             .where(owned, quotes.c.stage == 1)

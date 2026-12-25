@@ -1,5 +1,33 @@
 # Project handoff
 
+**Step 6 — Final submission wrap-up · 25 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `4dfd5f75d81f7095061311a4eda5839e11a60cd4365831932ac2805b94622532`; `docs/mcp-tools.json` SHA-256 `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb`.
+
+- **Completed in Steps 1–5 (local + hosted):**
+  - **M1 Auth & data model:** restored `Confirm email` OTP UI (`AccountPanel.tsx`, `api.ts`), aligned password rule docs, updated head assertions to `user_names` (`0005`), added RLS isolation test for `user_names`.
+  - **M4 / Step 4 live fixes:** deterministic UUID `cancel`/`track` button bypass, active-card reuse in `review_order`, tightened `_FALSE_ADDED`, `Orders` strip stays open on `CANCELLED`/`DELIVERED`, `My usual` forced MCP search + truthful disabled/cancelled-only/delivered/external-order replies (`Threads.order_statuses` on `genie_events`), generic filler stripping (`khana`, `food`, etc.), `Group order` one-click `Copy link` button, mobile `360×740` placeholder/header/separator polish.
+  - **M6 evals (strict unchanged oracle, `19:00 IST`):** local deterministic `local-fabf9c2539` **40/40** supplied (`23/40` strict, `0` viol) & **4/4** supplemental; live Gemini (`gemini-3.5-flash-lite` free tier) BEFORE `live-f3c253ed7c` **19/40** & **3/4** (`0` viol) → AFTER `live-efc46e7d18` **32/40** supplied (`19/40` strict, `0` viol, `2` `http_429` fallbacks) & **4/4** supplemental (`1` `http_429` fallback).
+  - **Step 5 hosted deployment & MCP Inspector fix:** deployed to Railway + Supabase (`alembic upgrade head && alembic check && seed`, `twiggy_app` role, `TWIGGY_CLOCK_IST=19:00`, `Confirm email` off on free tier). Deep hosted audit passed **34/34** M1–M5 guardrails, Auth/Cookie (`__Host-twiggy_session` `Secure`/`HttpOnly`/`SameSite=Strict`), 2-account Group orders, `150s` SSE (`5/5` events, `0` errors), and external TS/Python MCP SDKs. Switching Railway `US East` → **EU West (Amsterdam)** improved `view_cart` `2,937 → 648 ms`, `search_restaurants` `3,205 → 701 ms`, and `409` retries `10 → 0`. Running **`@modelcontextprotocol/inspector` v2.20.0** caught a regex lookahead error on denied tool calls in `docs/mcp-tools.json`; replaced all 8 with `pattern` + `not.const`, redeployed, and passed **11/11** live Inspector checks (including `ALLERGEN_CONFLICT` and `CONFIRMATION_INVALID`).
+- **Automated checks current:** `pnpm check` passed **369 Python unit**, **30 web**, Ruff, strict `basedpyright`, Biome, `tsc`, and `pnpm build`. Note: full `178` integration suite and `44` evals ran before the final small Step 4–5 patches (not yet re-run post-patch).
+- **Remaining manual / owner gates:**
+  1. Test physical microphone & speaker playback on `https://rithesh-twiggy-genie-app.up.railway.app/` (`Voice.tsx` uses `processLocally = false`).
+  2. Turn off `chrome://inspect/#remote-debugging` if still on.
+  3. Create a **public GitHub repo** (created after brief unlock), push the clean audited commit, and confirm green **GitHub Actions CI**.
+  4. Rehearse the 3 walkthrough questions in [WALKTHROUGH.md](WALKTHROUGH.md#three-core-walkthrough-questions).
+
+**Historical notes below (Phases 0–8 prior to live Gemini and Railway deployment):**
+
+**Phase 8 third audit · 23 December 2026.** The [audit and evidence](PHASE_8_ROUND_THREE.md) cover the refreshed local package, 511 distinct passing tests and 44 local regression scenarios. All expected flags were observed for 23/40 supplied and 4/4 supplemental scenarios. The current gate is hands-on local review. Live provider and physical device results remain unverified.
+
+**Phase 8 second audit · 23 December 2026.** The [second fact check and verification](PHASE_8_ROUND_TWO.md) supersedes the earlier demo package. The rebuilt local demo passed 483 tests across four suites. The deterministic replay reached the reviewed outcome on 40/40 supplied and 4/4 supplemental cases. All expected flags were observed on 23/40 and 4/4 respectively. The current gate is hands-on local review. Live inference, physical audio and public release remain outside this evidence.
+
+**Phase 8 audit follow-up · 23 December 2026.** See the [fact check, changes and verification](PHASE_8_AUDIT.md) and [updated decisions](DECISIONS.md#phase-8-audit-follow-up). The refreshed local demo runs the verified package. All 440 tests passed. The supplied replay scored 24/40 under the original wording rule, 40/40 under the revised evidence check and 23/40 with every expected flag exercised. The scoring change left app behavior unchanged. Local review remains the current gate. Live inference, public deployment and real device testing are outside these results.
+
+**Phase 8 follow-up for manual review.** The [dialogue replay](PHASE_8_HANDS_ON.md#dialogue-replay) covers the reported multi-turn failures, incorrect delivery estimates and stale menu selections. The rebuilt local ZIP supersedes earlier packages. Live inference and real microphone recognition remain unverified.
+
+**Phase 8 conversation regressions.** The earlier [menu replay](PHASE_8_HANDS_ON.md#menu-replay) covers price ranges and spoken variants.
+
+**Phase 8 hands-on fixes.** See [review evidence](PHASE_8_HANDS_ON.md) for the changes after the original release candidate. The previous build hash applies only to the baseline.
+
 **Phase 8 · Local release candidate · 22 December 2026.** Ready for Rithesh Shetty’s hands-on review. Start with the [packaged app](../README.md#try-the-packaged-app), [release evidence](PHASE_8_REPORT.md), [operations guide](RELEASE.md) and [technical walkthrough](WALKTHROUGH.md). Public release, live model and device validation remain open. See [security review](../security_best_practices_report.md) and [known issues](KNOWN_ISSUES.md).
 
 - Run `docker compose -f deploy/demo.yml up --build -d --wait` with the private catalogue and `dist/twiggy-release.zip`. Open http://127.0.0.1:3010. The demo uses local search by default. The optional Google overlay is a separate manual step. Never include a key in chat or commit it.

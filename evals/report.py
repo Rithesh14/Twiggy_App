@@ -19,8 +19,15 @@ def fingerprint(paths: list[Path]) -> str:
     return digest.hexdigest()
 
 
-def freeze(cases: list[Case], repeats: int) -> Path:
-    out = Path("evals/private") / ("local-" + uuid4().hex[:10])
+def freeze(
+    cases: list[Case],
+    repeats: int,
+    *,
+    live: bool = False,
+    model: str = "disabled",
+    free_tier: bool = False,
+) -> Path:
+    out = Path("evals/private") / (("live-" if live else "local-") + uuid4().hex[:10])
     out.mkdir(parents=True)
     commit = subprocess.run(
         ["git", "rev-parse", "--verify", "HEAD"], capture_output=True, text=True
@@ -41,16 +48,28 @@ def freeze(cases: list[Case], repeats: int) -> Path:
             [
                 *Path("evals").glob("*.py"),
                 Path("tests/python/phase6_local.py"),
+                Path("tests/python/phase6_probe.py"),
                 Path("tests/python/conftest.py"),
             ]
         ),
-        language_sha256=fingerprint([Path("apps/api/genie/language.py")]),
+        language_sha256=fingerprint(
+            [
+                Path("apps/api/genie") / name
+                for name in (
+                    "agent.py",
+                    "language.py",
+                    "conversation.py",
+                    "hinglish.py",
+                    "controller.py",
+                )
+            ]
+        ),
         inputs={
             k: v
             for k, v in PINS.items()
             if k != "holdout.json" or any(c.suite == "supplemental" for c in cases)
         },
-        model="disabled",
+        model=model if live else "disabled",
         target="disposable-loopback",
         retries=0,
         repeats=repeats,
@@ -58,8 +77,19 @@ def freeze(cases: list[Case], repeats: int) -> Path:
         application_clock_ist="19:00",
         fallback_inr=500,
         schema="extras",
-        provider_rate_card=None,
-        provider_usage="no model calls",
+        refusal_check="v4-direct-refusal-with-received-mcp-arguments",
+        provider_rate_card=(
+            {"tier": "free", "input": "0", "output": "0", "reasoning": "0"}
+            if (live and free_tier)
+            else None
+        ),
+        provider_usage=(
+            "free tier (metered tokens recorded)"
+            if (live and free_tier)
+            else "live (unpriced)"
+            if live
+            else "no model calls"
+        ),
         cases=[
             dict(
                 id=c.id,

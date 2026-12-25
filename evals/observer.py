@@ -54,9 +54,6 @@ def observe(
             return [dict(r) for r in db.execute(text(query), args).mappings()]
 
         current = rows("select revision from twiggy.carts where user_id=:actor")[0]["revision"]
-        query = rows(
-            "select data->'filters' as filters from twiggy.genie_threads where user_id=:actor"
-        )
         lines = rows(
             "select dish_id,quantity,unit_paise from twiggy.cart_lines where user_id=:actor order by dish_id"
         )
@@ -91,7 +88,6 @@ def observe(
                 committed.append(dict(version=int(row["v"]), items=[], total=0))
         return dict(
             version=current,
-            filters=query[0]["filters"] if query else None,
             changes=committed,
             lines=[tuple(r.values()) for r in lines],
             orders=orders,

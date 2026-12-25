@@ -12,7 +12,7 @@ from starlette.routing import Route
 from .accounts import register_accounts
 from .auth import Denied
 from .chat import register_chat
-from .config import Settings
+from .config import Settings, allowed_hosts, valid_host
 from .db.connection import ready, runtime_engine, verify_runtime
 from .db.identity import IdentityStore
 from .logs import log, request_record
@@ -50,8 +50,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False, lifespan=lifespan
     )
+    hosts = allowed_hosts(settings.web_origin)
     if settings.twiggy_serve_web:
-        register_web(app, settings.web_origin)
+        register_web(app)
     if engine is not None:
         store = IdentityStore(engine)
         register_accounts(app, settings, store)
@@ -78,7 +79,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started = perf_counter()
         request_id = uuid4().hex
         try:
-            response = await call_next(request)
+            if (engine is not None or settings.twiggy_serve_web) and not valid_host(
+                request.headers.getlist("host"), hosts
+            ):
+                request.state.denial = "HOST_DENIED"
+                response = JSONResponse({"error": "HOST_DENIED"}, status_code=403)
+            else:
+                response = await call_next(request)
         except Exception:
             response = JSONResponse({"error": "SERVICE_UNAVAILABLE"}, status_code=503)
         response.headers["X-Request-ID"] = request_id

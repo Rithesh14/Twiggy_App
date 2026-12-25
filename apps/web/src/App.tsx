@@ -64,8 +64,8 @@ export function App() {
           </button>
         </div>
       </header>
-      <p className="mt-3 text-center text-sm text-[#45665d]">
-        Food ordering simulation · No real payments or deliveries
+      <p className="demo-note mt-3 text-center text-sm text-[#45665d]">
+        Simulation · No real payments or deliveries
       </p>
       <AccountPanel />
     </main>

@@ -64,7 +64,7 @@ def review(s: Snapshot, lines: list[Data], rules: Restrictions, *, edited: bool 
             }
         )
     eta = prep + travel if lines else None
-    if total > rules.cap_paise or s.contribution_blocked:
+    if (rules.cap_paise is not None and total > rules.cap_paise) or s.contribution_blocked:
         blockers.append("BUDGET_EXCEEDED")
     if eta is not None and rules.eta_limit is not None and eta > rules.eta_limit:
         blockers.append("ETA_EXCEEDED")

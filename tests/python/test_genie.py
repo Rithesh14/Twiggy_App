@@ -103,7 +103,7 @@ def test_ceiling_and_ambiguous_language(shop: httpx.Client):
     ]:
         s = turn(shop, msg)
         if "Missing Vendor" in msg:
-            assert "search_restaurants" in s["calls"] and "exact restaurant" in s["reply"]
+            assert "search_restaurants" in s["calls"] and "exact name" in s["reply"]
         if "drink" in msg:
             assert "drink" in s["reply"].lower()
         assert s["reply"].count("?") == 1 and s["cart"]["total"] == 100
@@ -154,7 +154,7 @@ def test_stale_and_access(shop: httpx.Client):
     assert shop.get("/api/chat").status_code == 401
 
 
-def test_no_commerce_fallback_when_mcp_is_offline(shop: httpx.Client):
+def test_no_commerce_fallback_when_mcp_is_offline(shop: httpx.Client, owner: Engine):
     assert shop.patch("/api/cart", json={"dish_id": "D9501"}).is_success
     before = state(shop)
     with socket.socket() as closed:
@@ -171,9 +171,21 @@ def test_no_commerce_fallback_when_mcp_is_offline(shop: httpx.Client):
         )
         with TestClient(create_app(config), base_url=ORIGIN, headers={"Origin": ORIGIN}) as c:
             c.cookies.set("twiggy_session", shop.cookies["twiggy_session"])
-            r = c.post("/api/chat", json=payload(before, "make it two"))
+            body = payload(before, "make it two")
+            r = c.post("/api/chat", json=body)
             assert "MCP_UNAVAILABLE" in r.text and "add_to_cart" not in r.text
-    assert state(shop)["cart"] == before["cart"]
+    after = state(shop)
+    assert after["cart"] == before["cart"]
+    assert after["activity"][-1][0]["name"] == "view_cart"
+    assert "unavailable" in after["history"][-1] and not after.get("card")
+    with owner.connect() as db:
+        row = db.execute(
+            text(
+                "select revision,data,active from twiggy.genie_threads join twiggy.genie_turns using(user_id) where turn_id=:turn"
+            ),
+            {"turn": body["turn_id"]},
+        ).one()
+        assert row.active is None and row.data["revision"] == row.revision == after["revision"]
 
 
 def test_replay_is_scoped_and_resumes_after_cursor(shop: httpx.Client):

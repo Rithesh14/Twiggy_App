@@ -60,6 +60,7 @@ class Tools:
         trace: Data = {
             "type": "tool",
             "turn_id": str(self.turn),
+            "call_id": f"{self.turn}:{len(self.calls)}",
             "name": name,
             "purpose": PURPOSE[name],
         }

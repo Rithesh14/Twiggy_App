@@ -1,3 +1,5 @@
+import re
+
 import structlog
 
 _ROUTES = {
@@ -6,6 +8,7 @@ _ROUTES = {
     "/api/profile",
     "/api/eval/token",
     "/api/restaurants",
+    "/api/restaurants/{restaurant_id}/menu",
     "/api/cart",
     "/api/chat",
     "/api/groups",
@@ -21,6 +24,8 @@ log = structlog.wrap_logger(
 
 
 def request_record(method: str, route: str, status: int, duration_ms: int) -> dict[str, str | int]:
+    if re.fullmatch(r"/api/restaurants/R[0-9]{3}/menu", route):
+        route = "/api/restaurants/{restaurant_id}/menu"
     return {
         "method": method if method in {"GET", "POST", "PUT", "PATCH"} else "OTHER",
         "route": route if route in _ROUTES else "unknown",

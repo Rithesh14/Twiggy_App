@@ -1,6 +1,13 @@
 import { allergens, cities, diets, type Profile } from "@twiggy/contracts";
 import type { SubmitEvent } from "react";
 
+const dietLabels = {
+  veg: "Vegetarian",
+  nonveg: "Non-vegetarian",
+  jain: "Jain",
+  eggetarian: "Eggetarian",
+};
+
 export function ProfileForm({
   profile,
   onSave,
@@ -13,14 +20,13 @@ export function ProfileForm({
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const rawBudget = String(data.get("budget") ?? "").trim();
     onSave({
       address: data.get("address"),
       city: data.get("city"),
       diet: data.get("diet"),
       allergens: data.getAll("allergens"),
-      budget: Number(data.get("budget")),
-      latitude: Number(data.get("latitude")),
-      longitude: Number(data.get("longitude")),
+      budget: rawBudget === "" ? null : Number(rawBudget),
     });
   }
 
@@ -38,66 +44,49 @@ export function ProfileForm({
             defaultValue={profile?.address ?? ""}
           />
         </label>
-        <label>
-          City
-          <select name="city" required defaultValue={profile?.city ?? ""}>
-            <option value="" disabled>
-              Select a city
-            </option>
-            {cities.map((city) => (
-              <option key={city}>{city}</option>
-            ))}
-          </select>
-        </label>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="profile-row">
           <label>
-            Latitude
-            <input
-              name="latitude"
-              type="number"
-              min={-90}
-              max={90}
-              step="any"
-              required
-              defaultValue={profile?.latitude}
-            />
+            City
+            <select name="city" required defaultValue={profile?.city ?? ""}>
+              <option value="" disabled>
+                Select a city
+              </option>
+              {cities.map((city) => (
+                <option key={city}>{city}</option>
+              ))}
+            </select>
           </label>
           <label>
-            Longitude
-            <input
-              name="longitude"
-              type="number"
-              min={-180}
-              max={180}
-              step="any"
-              required
-              defaultValue={profile?.longitude}
-            />
+            Diet
+            <select name="diet" required defaultValue={profile?.diet ?? ""}>
+              <option value="" disabled>
+                Select a diet
+              </option>
+              {diets.map((diet) => (
+                <option value={diet} key={diet}>
+                  {dietLabels[diet]}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
+        <small className="field-hint">
+          Delivery time is estimated from your city. Changing your profile resets the chat and
+          clears your basket.
+        </small>
         <label>
-          Diet
-          <select name="diet" required defaultValue={profile?.diet ?? ""}>
-            <option value="" disabled>
-              Select a diet
-            </option>
-            {diets.map((diet) => (
-              <option key={diet}>{diet}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Default budget (₹)
+          Default budget (₹, optional)
           <input
             name="budget"
             type="number"
             min={0}
             max={21474836.47}
             step="0.01"
-            required
-            defaultValue={profile?.budget}
+            placeholder="No limit"
+            defaultValue={profile?.budget ?? ""}
           />
         </label>
+        <small className="field-hint">Leave blank for no budget limit.</small>
         <fieldset className="allergen-options">
           <legend>Allergens to avoid</legend>
           {allergens.map((allergen) => (

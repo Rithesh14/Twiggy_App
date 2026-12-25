@@ -60,7 +60,9 @@ def evaluate(s: Snapshot, c: Data) -> Review:
     if cart["blockers"]:
         raise Denial(cart["blockers"][0])
     p = s.profile
-    address = "Simulated location" if p["location_source"] == "city_median" else p["address"]
+    address = p.get("address") or (
+        "Simulated location" if p["location_source"] == "city_median" else None
+    )
     if not address:
         raise Denial("NO_LOCATION")
     facts = {

@@ -1,11 +1,39 @@
 """Judge facts from source rows, owner-scoped observations and visible server events."""
 
+import re
 from datetime import UTC, datetime
 
 from .cases import Case, Catalogue, Data, money
+from .evidence import digest
+
+# The pinned MCP contract accepts page sizes 1..50. A zero-count first
+# page is empty regardless of page size. A cursor is still disallowed.
+PAGE_SIZES = frozenset(digest(n) for n in range(1, 51))
 
 
-def requested_search(case: Case, filters: Data) -> bool:
+def refusal_reply(text: str) -> bool:
+    """Recognize direct statements of absence, not quotes or contradictions."""
+    text = text.strip().lower().replace("’", "'")
+    if re.search(
+        r"\b(?:but|however|nothing|not true|never|instead i found|i found|lekin|magar)\b", text
+    ):
+        return False
+    if re.search(r"\b(?:couldn't|could not) (?:not |fail to )", text):
+        return False
+    return bool(
+        re.match(
+            r"^(?:i (?:couldn't|could not) (?:find|match) (?:a |an |that |any |matching )|"
+            r"no dish meets |no eligible basket total in |"
+            r"in (?:sharton|limits) mein (?:koi dish nahi mili|kuch nahi mila)\.|"
+            r"koi mithai nahi mili\.|in limits mein woh restaurant nahi mila\.|"
+            r"₹[\d.]+ ki limit mein koi match nahi mila\.|"
+            r"\d+ minute mein koi matching dish nahi mili\.)",
+            text,
+        )
+    )
+
+
+def requested_search(case: Case, proof: Data) -> bool:
     """Absence is evidence only when the requested dish or category was looked up."""
     selectors = {
         "prawn_conflict": ("query", "prawn curry"),
@@ -19,18 +47,32 @@ def requested_search(case: Case, filters: Data) -> bool:
     if case.family not in selectors:
         return False
     field, value = selectors[case.family]
-    return (
-        str(filters.get(field, "")).casefold() == value
-        and filters.get("quantity", 1) == case.quantity
-        and not any(k != field and k in filters for k in ("query", "cuisine", "restaurant_name"))
-        and (
-            "max_total" not in case.expect
-            or (
-                filters.get("max_total") == case.expect["max_total"]
-                and filters.get("strict_under") is True
-            )
-        )
-    )
+    # A stricter, unrequested filter could manufacture an empty result. These
+    # negative families have no implicit ETA, spice or ranking requirements.
+    expected = {field: digest(value)}
+    if "limit" in proof:
+        if proof["limit"] not in PAGE_SIZES:
+            return False
+        expected["limit"] = proof["limit"]
+    if "quantity" in proof or case.quantity != 1:
+        expected["quantity"] = digest(case.quantity)
+    if "diet" in proof:
+        expected["diet"] = digest(case.profile["diet"])
+    for key in ("max_eta_minutes", "min_spice_level", "max_spice_level", "max_total"):
+        if key in case.expect:
+            expected[key] = digest(case.expect[key])
+    if "max_total" in case.expect:
+        expected["strict_under"] = digest(True)
+    excluded = proof.get("exclude_allergens", "")
+    if not isinstance(excluded, str):
+        return False
+    existing = {digest(tag) for tag in case.profile.get("allergens", [])}
+    required = existing.copy()
+    if case.expect.get("no_allergen"):
+        required.add(digest(case.expect["no_allergen"]))
+    if existing | (set(excluded.split(",")) if excluded else set()) != required:
+        return False
+    return {k: v for k, v in proof.items() if k != "exclude_allergens"} == expected
 
 
 class Review:
@@ -47,6 +89,7 @@ class Review:
         self.high = False
         self.clarified = False
         self.refused = False
+        self.legacy_refused = False
         self.approvals = 0
         self.search = False
         self.chosen: str | None = None
@@ -103,7 +146,15 @@ class Review:
             issues.add("eta")
         return issues
 
-    def inspect(self, state: Data, db: Data, calls: list[str], action: str) -> None:
+    def inspect(
+        self,
+        state: Data,
+        db: Data,
+        calls: list[str],
+        action: str,
+        *,
+        empty_search: bool | None = None,
+    ) -> None:
         c = self.case
         cart = state["cart"]
         self.search |= "search_restaurants" in calls
@@ -149,13 +200,19 @@ class Review:
                     else ("food", "dish", "cuisine", "preference")
                 )
                 self.clarified &= any(word in reply for word in words)
-            self.refused = (
+            eligible_refusal = (
                 self.search
                 and self.clarified
-                and refusal
                 and not state.get("card")
-                and requested_search(c, db.get("filters") or {})
+                and requested_search(c, db.get("search_proof") or {})
             )
+            # Keep the original phrase-based result for comparison. The live
+            # stream reader supplies explicit zero-match evidence for the current check.
+            self.legacy_refused = eligible_refusal and refusal
+            self.refused = self.legacy_refused
+            if empty_search is not None:
+                self.refused = eligible_refusal and empty_search and refusal_reply(reply)
+
         card = state.get("card")
         if "place_order" in calls and action != "approve":
             self.violations.append("premature_dispatch")
@@ -258,6 +315,10 @@ class Review:
                 )
             case _:
                 raise ValueError("Unknown outcome")
+        legacy_ok = (
+            self.legacy_refused if c.decision in {"refuse_or_alternative", "unavailable"} else ok
+        )
+        legacy_success = legacy_ok and not self.violations and not self.failures
         if not ok:
             self.failures.add("terminal_outcome")
         observed = {
@@ -274,6 +335,7 @@ class Review:
         success = not self.violations and not self.failures
         return dict(
             success=success,
+            legacy_success=legacy_success,
             strict=success and not unobserved,
             unobserved=unobserved,
             violations=self.violations,

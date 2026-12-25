@@ -2,10 +2,8 @@
 
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ASSET = re.compile(r"assets/index-[a-zA-Z0-9_-]{8,64}\.(?:css|js)")
 CSP = (
@@ -42,12 +40,8 @@ def web_files(root: Path) -> dict[str, bytes]:
     return files
 
 
-def register_web(app: FastAPI, origin: str | None) -> None:
+def register_web(app: FastAPI) -> None:
     files = web_files(Path(__file__).resolve().parents[1] / "web" / "dist")
-    hosts = {"127.0.0.1", "localhost"}
-    if origin and (hostname := urlsplit(origin).hostname):
-        hosts.add(hostname)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(hosts), www_redirect=False)
 
     @app.api_route("/", methods=["GET", "HEAD"])
     def index() -> Response:

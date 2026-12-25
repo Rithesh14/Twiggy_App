@@ -101,7 +101,7 @@ def test_inspector_https():
                 )
             )
 
-            def run(*args: str) -> dict[str, Any]:
+            def run(*args: str, allow_tool_error: bool = False) -> dict[str, Any]:
                 completed = subprocess.run(
                     [
                         "node",
@@ -121,9 +121,18 @@ def test_inspector_https():
                     encoding="utf8",
                     env={**os.environ, "NODE_EXTRA_CA_CERTS": str(cert)},
                     capture_output=True,
-                    check=True,
+                    check=False,
                     timeout=30,
                 )
+                if completed.returncode != 0 and not (
+                    allow_tool_error and completed.returncode == 5
+                ):
+                    raise subprocess.CalledProcessError(
+                        completed.returncode,
+                        completed.args,
+                        completed.stdout,
+                        completed.stderr,
+                    )
                 return json.loads(completed.stdout)
 
             def invoke(name: str, *args: str) -> dict[str, Any]:
@@ -158,6 +167,15 @@ def test_inspector_https():
                 dishes = invoke("get_menu", "restaurant_id=R001", "limit=50")["dishes"]
                 assert any(d["dish_id"] == "D0001" and d["price"] == 343 for d in dishes)
                 assert invoke("add_to_cart", "dish_id=D0001")["cart"]["total"] == 343
+                denied = run(
+                    "tools/call",
+                    "--tool-name",
+                    "place_order",
+                    "--tool-arg",
+                    "confirmation_id=forged-invalid-id",
+                    allow_tool_error=True,
+                )["structuredContent"]
+                assert denied["ok"] is False and denied["code"] == "CONFIRMATION_INVALID"
                 q = invoke("preview_order")
                 placed = invoke("place_order", "confirmation_id=" + q["confirmation_id"])
                 order = "order_id=" + placed["order"]["order_id"]

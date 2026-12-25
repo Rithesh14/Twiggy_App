@@ -52,7 +52,7 @@ def test_api_archive_can_run_independently(tmp_path: Path):
             [sys.executable, "-E", *args], cwd=extracted, text=True, timeout=30
         )
 
-    assert "extras (head)" in run("-m", "alembic", "heads")
+    assert "user_names (head)" in run("-m", "alembic", "heads")
     result = run(
         "-c",
         """import json

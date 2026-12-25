@@ -6,6 +6,31 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def allowed_hosts(origin: str | None) -> set[str]:
+    hosts = {"127.0.0.1", "localhost", "[::1]"}
+    if origin and (name := urlsplit(origin).hostname):
+        hosts.add(f"[{name}]" if ":" in name else name)
+    return hosts
+
+
+def valid_host(headers: list[str], allowed: set[str]) -> bool:
+    if len(headers) != 1:
+        return False
+    host = headers[0].lower()
+    if host in allowed:
+        return True
+    address, sep, port = host.rpartition(":")
+    return bool(
+        sep
+        and address in allowed
+        and 1 <= len(port) <= 5
+        and not port.startswith("0")
+        and port.isascii()
+        and port.isdigit()
+        and 1 <= int(port) <= 65535
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(hide_input_in_errors=True, extra="ignore")
     port: int = Field(default=3000, ge=1, le=65535)
@@ -21,6 +46,11 @@ class Settings(BaseSettings):
     twiggy_container: bool = False
     twiggy_trusted_proxy: IPv4Address | IPv6Address | None = None
     twiggy_clock_ist: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+    @field_validator("twiggy_clock_ist", mode="before")
+    @classmethod
+    def empty_clock(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("port", mode="before")
     @classmethod

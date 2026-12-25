@@ -3,7 +3,6 @@
 import json
 from decimal import Decimal
 from typing import Any, cast
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import mcp_types as types
@@ -20,6 +19,7 @@ from starlette.types import Message, Receive, Scope, Send
 from .accounts import Limits, decode, read_body
 from .auth import Denied
 from .commerce.wire import INPUTS, INTEGERS, MONEY, TOOLS, Data, Denial, checked
+from .config import allowed_hosts, valid_host
 from .db.identity import IdentityStore
 from .delegation import Delegations, Grant
 from .service import Commerce
@@ -117,7 +117,7 @@ class McpEndpoint:
         self.service = service
         self.origin = origin
         self.limits = Limits()
-        self.hosts = {"127.0.0.1", "localhost", "[::1]", urlsplit(origin).hostname or ""}
+        self.hosts = allowed_hosts(origin)
         self.security = TransportSecuritySettings(
             allowed_hosts=[entry for h in self.hosts for entry in (h, h + ":*")],
             allowed_origins=[origin],
@@ -130,14 +130,7 @@ class McpEndpoint:
         grant = self.grants.resolve(auth[0]) if len(auth) == 1 else None
         if not grant:
             self.limits.check(request, 240)
-        hosts = h.getlist("host")
-        if len(hosts) != 1:
-            raise Denied(403, "HOST_DENIED")
-        host = hosts[0].lower()
-        address, sep, port = host.rpartition(":")
-        if host not in self.hosts and not (
-            sep and address in self.hosts and port.isascii() and port.isdigit()
-        ):
+        if not valid_host(h.getlist("host"), self.hosts):
             raise Denied(403, "HOST_DENIED")
         if h.getlist("origin") not in ([], [self.origin]):
             raise Denied(403, "ORIGIN_DENIED")
@@ -152,6 +145,7 @@ class McpEndpoint:
                 else None
             )
         if not actor:
+            request.state.denial = "AUTHENTICATION_REQUIRED"
             await JSONResponse(
                 {"error": "AUTHENTICATION_REQUIRED"}, 401, headers={"WWW-Authenticate": "Bearer"}
             )(scope, receive, send)

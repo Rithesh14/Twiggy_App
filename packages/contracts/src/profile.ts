@@ -17,7 +17,7 @@ export const profileOutput = z
     city: z.enum(cities),
     diet: z.enum(diets),
     allergens: z.array(z.enum(allergens)),
-    budget: z.number().min(0).max(21474836.47).multipleOf(0.01),
+    budget: z.number().min(0).max(21474836.47).multipleOf(0.01).nullable(),
     address: z.string().trim().min(1).max(400).nullable(),
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),

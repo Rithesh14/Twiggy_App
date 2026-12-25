@@ -96,6 +96,17 @@ class Threads:
             )
             return state
 
+    def release(self, actor: UUID, turn: UUID) -> None:
+        """Drop only this lease. Retain the last durable data, including uncertain checkout."""
+        with self.engine.begin() as db:
+            bind_actor(db, actor)
+            db.execute(text("select set_config('twiggy.turn_id',:turn,true)"), {"turn": str(turn)})
+            db.execute(
+                update(threads)
+                .where(threads.c.user_id == actor, threads.c.active == turn)
+                .values(active=None, lease_until=None, revision=threads.c.revision + 1)
+            )
+
     def save(self, actor: UUID, turn: UUID, data: Data, final: bool) -> None:
         with self.engine.begin() as db:
             bind_actor(db, actor)
@@ -120,3 +131,20 @@ class Threads:
                 .limit(64)
             ).mappings()
             return [{"id": row["id"], "kind": row["kind"], **row["payload"]} for row in rows]
+
+    def order_statuses(self, actor: UUID) -> dict[str, str]:
+        """Latest order status per order_id from the owner's committed genie_events feed."""
+        with self.engine.begin() as db:
+            bind_actor(db, actor)
+            rows = db.execute(
+                select(events.c.payload)
+                .where(events.c.user_id == actor, events.c.kind == "order")
+                .order_by(events.c.id)
+            ).scalars()
+            statuses: dict[str, str] = {}
+            for payload in rows:
+                oid = payload.get("order_id")
+                st = payload.get("status")
+                if isinstance(oid, str) and isinstance(st, str):
+                    statuses[oid] = st
+            return statuses

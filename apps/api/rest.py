@@ -28,6 +28,8 @@ def status(code: str) -> int:
         "TOO_LATE_TO_CANCEL",
         "PROFILE_REQUIRED",
         "CART_RESTAURANT_MISMATCH",
+        "ALREADY_MEMBER",
+        "GROUP_FULL",
     }:
         return 409
     return 422

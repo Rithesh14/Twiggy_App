@@ -86,6 +86,14 @@ def test_clock():
     assert choices(630) == ["Idli", "Biryani"]
     assert choices(1140) == ["Biryani", "Idli"]
     assert choices(180) == []
+    dishes["Biryani"]["name"] = "Biryani (Coastal) (Large)"
+    lunch = Snapshot(
+        {"cart_id": "fixture", "revision": 0}, profile, [], dishes, {"R001": vendor}, minute=720
+    )
+    assert browse(lunch, {"query": "biryani coastal large"})["restaurants"]
+    assert not browse(lunch, {"query": "biryani coastal regular"})["restaurants"]
+    assert not browse(lunch, {"query": "()"})["restaurants"]
+    dishes["Biryani"]["name"] = "Biryani"
     # Only eligible recent dishes, with frequency before recency.
     recent = Snapshot(
         {"cart_id": "fixture", "revision": 0},
@@ -98,6 +106,93 @@ def test_clock():
     )
     result = browse(recent, {"prefer_usual": True, "exclude_allergens": ["peanut"]})
     assert [d["name"] for d in result["restaurants"][0]["matches"]] == ["Biryani", "Idli"]
+
+
+def test_optional_budget_contracts_and_policy():
+    from decimal import Decimal
+
+    from pydantic import ValidationError
+
+    from apps.api.commerce.cart import propose, review
+    from apps.api.commerce.policy import Restrictions, limits
+    from apps.api.contracts import Evaluation, Profile
+
+    with pytest.raises(ValidationError):
+        Evaluation.model_validate({"city": "Pune", "diet": "veg", "allergens": [], "budget": None})
+    with pytest.raises(ValidationError):
+        Evaluation.model_validate({"city": "Pune", "diet": "veg", "allergens": []})
+
+    base: dict[str, Any] = {"city": "Pune", "diet": "veg", "allergens": [], "address": "Unit 12"}
+    omitted = Profile.model_validate(base)
+    explicit_none = Profile.model_validate({**base, "budget": None})
+    zero = Profile.model_validate({**base, "budget": 0})
+    capped = Profile.model_validate({**base, "budget": Decimal("500.25")})
+    assert omitted.budget is None and omitted.paise is None
+    assert explicit_none.budget is None and explicit_none.paise is None
+    assert zero.budget == Decimal(0) and zero.paise == 0
+    assert capped.budget == Decimal("500.25") and capped.paise == 50025
+    with pytest.raises(ValidationError):
+        Profile.model_validate({**base, "budget": -1})
+
+    unlimited = limits({"diet": "veg", "allergens": [], "budget_paise": None}, {}, {})
+    assert unlimited == Restrictions("veg", [], None, None)
+    assert "max_total" not in unlimited.public()
+
+    req_capped = limits(
+        {"diet": "veg", "allergens": [], "budget_paise": None},
+        {},
+        {"max_total": 300, "strict_under": True},
+    )
+    assert req_capped.cap_paise == 29999 and req_capped.public()["max_total"] == 299.99
+
+    cart_capped = limits(
+        {"diet": "veg", "allergens": [], "budget_paise": None},
+        {"diet": "veg", "cap_paise": 25000, "excluded": []},
+        {},
+    )
+    assert cart_capped.cap_paise == 25000
+
+    p: dict[str, Any] = {
+        "diet": "veg",
+        "allergens": [],
+        "budget_paise": None,
+        "city": "Pune",
+        "latitude": 18,
+        "longitude": 73,
+    }
+    r = {
+        "city": "Pune",
+        "latitude": 18,
+        "longitude": 73,
+        "is_open": True,
+        "open_hours": "10:00-23:00",
+    }
+    d: dict[str, Any] = {
+        "id": "D0001",
+        "restaurant_id": "R001",
+        "name": "Feast",
+        "veg_type": "veg",
+        "jain_friendly": True,
+        "allergens": [],
+        "spice_level": 2,
+        "price_paise": 250000,
+        "prep_minutes": 15,
+    }
+    s = Snapshot({"cart_id": "local", "revision": 0}, p, [], {"D0001": d}, {"R001": r})
+    added = propose(s, {"dish_id": "D0001", "quantity": 1})
+    assert added.rules is not None and added.rules.cap_paise is None
+    assert "max_total" not in added.cart["effective_constraints"]
+    assert added.cart["total"] == 2500 and not added.cart["blockers"]
+    assert (
+        review(s, [{"dish_id": "D0001", "quantity": 1, "min_spice": 0, "max_spice": 5}], unlimited)[
+            "can_preview"
+        ]
+        is True
+    )
+    blocked = review(
+        s, [{"dish_id": "D0001", "quantity": 1, "min_spice": 0, "max_spice": 5}], req_capped
+    )
+    assert "BUDGET_EXCEEDED" in blocked["blockers"]
 
 
 @pytest.mark.integration
@@ -144,14 +239,28 @@ def test_group(shop: httpx.Client, owner: Engine):
     with httpx.Client(base_url=shop.base_url, headers={"Origin": ORIGIN}, trust_env=False) as other:
         assert other.post(
             "/api/auth/signup",
-            json={"email": f"member-{uuid4()}@twiggy.example", "password": "Local fixtures 2026!"},
+            json={
+                "email": f"member-{uuid4()}@twiggy.example",
+                "password": "Local fixtures 2026!",
+                "first_name": "Priya",
+                "last_name": "Sharma",
+            },
         ).is_success
         assert other.put("/api/profile", json={**PROFILE, "allergens": ["egg"]}).is_success
         invite = group["invite"]
         assert "Local block" not in action(other, "inspect", invite=invite).text
+        assert "cart_id" not in action(other, "inspect", invite=invite).json()
+        own_inspect = action(shop, "inspect", invite=invite).json()
+        assert own_inspect["already_member"] is True and own_inspect["cart_id"] == key
+        dup = action(shop, "join", invite=invite, consent=True, limit=150)
+        assert dup.status_code == 409 and dup.json()["error"] == "ALREADY_MEMBER"
         assert not action(other, "join", invite=invite, limit=150).is_success
         joined = action(other, "join", invite=invite, consent=True, limit=150).json()
+        assert joined["member_name"] == "Priya Sharma"
         assert "address" not in str(joined) and "Local block" not in str(joined)
+        assert {"seat": joined["seat"], "name": "Priya Sharma"} in action(
+            shop, "read", cart_id=key
+        ).json()["members"]
 
         def add(c: httpx.Client, v: int, dish: str = "D9501"):
             return c.patch("/api/cart", json=dict(cart_id=key, dish_id=dish, expected_version=v))
@@ -182,6 +291,10 @@ def test_group(shop: httpx.Client, owner: Engine):
 
         assert not preview(other).is_success
         assert other.put("/api/profile", json={**PROFILE, "budget": 100}).is_success
+        capped_read = action(other, "read", cart_id=key).json()
+        assert capped_read["profile_capped"] is True
+        assert capped_read["effective_limit"] == 100
+        assert capped_read["remaining"] == 0
         assert "BUDGET_EXCEEDED" in info()["cart"]["blockers"]
         assert not preview(shop).is_success
         assert other.put("/api/profile", json={**PROFILE, "allergens": ["egg"]}).is_success
@@ -307,3 +420,20 @@ def test_expired_chat_does_not_block_withdrawal(shop: httpx.Client, owner: Engin
             {"key": key},
         )
     assert shop.put("/api/memory", json={"action": "disable"}).json() == {"enabled": False}
+
+
+@pytest.mark.integration
+def test_group_unlimited_owner_keeps_member_limit(shop: httpx.Client):
+    assert shop.put("/api/profile", json={**PROFILE, "budget": None}).status_code == 200
+    group = action(shop, "create", restaurant_id="R001", limit=200).json()
+    key = group["cart_id"]
+    assert "max_total" not in group["cart"]["effective_constraints"]
+    assert shop.patch(
+        "/api/cart",
+        json={"cart_id": key, "expected_version": group["cart"]["version"], "dish_id": "D9501"},
+    ).is_success
+    blocked = shop.patch(
+        "/api/cart",
+        json={"cart_id": key, "expected_version": group["cart"]["version"] + 1, "dish_id": "D9501"},
+    )
+    assert blocked.status_code == 422 and blocked.json()["code"] == "BUDGET_EXCEEDED"

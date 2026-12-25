@@ -21,7 +21,12 @@ function Memory({ refresh, search }: { refresh: () => void; search: () => void }
               }
             : { cache: "no-store" },
         );
-        if (!r.ok) throw Error();
+        if (r.status === 401) window.dispatchEvent(new Event("twiggy-expired"));
+        if (r.status === 409) {
+          setStatus("Chat is updating. Wait for the reply, then try again.");
+          return;
+        }
+        if (!r.ok) throw new Error("Memory settings unavailable");
         setEnabled((await r.json()).enabled);
         if (action === "disable" || action === "clear") {
           setStatus("Earlier deliveries excluded from suggestions.");

@@ -12,8 +12,9 @@ const valid = {
   locationSource: "address",
 };
 describe("browser profile response", () => {
-  it("reads the API amount as rupees and supports an unset profile", () => {
+  it("reads the API amount as rupees and supports an unset profile or no budget", () => {
     expect(profileOutput.parse(valid)).toEqual(valid);
+    expect(profileOutput.parse({ ...valid, budget: null })).toEqual({ ...valid, budget: null });
     expect(profileOutput.parse(null)).toBeNull();
   });
   it.each([

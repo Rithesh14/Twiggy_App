@@ -24,7 +24,7 @@ flowchart LR
   S --> DB[(PostgreSQL with RLS)]
   W --> DB
   U --> DB
-  C -. Optional search phrase .-> G[Google]
+  C -. Bounded tool-calling .-> G[Google Gemini]
   M[Separate migration and seed job] --> DB
 ```
 
@@ -41,11 +41,11 @@ The liveness route answers without I/O. Readiness checks for a recent successful
 | `migrations` | Alembic adoption and bootstrap, maintenance connection only | Versioned SQL, SQLAlchemy metadata |
 | `tests/python` | Unit, disposable PostgreSQL, local Auth and two-server HTTP tests | Independent FastAPI processes, SDK client and Inspector |
 | `apps/web/src` | React presentation, accessible controls, same-origin fetch | Contracts, browser libraries |
-| `packages/contracts` | Browser response schemas for health, sessions and profiles | Zod only, no I/O |
+| `packages/contracts` | Browser response schemas for health, sessions, profiles, chat snapshots, NDJSON events, carts, options and orders | Zod only, no I/O |
 | `tests/e2e` | Black-box browser tests | Playwright, HTTP |
 | `packages/db/drizzle` | Six immutable historical SQL files | Alembic verifies and executes them |
-| `apps/api/genie` | Bounded controller, local parser, optional Google language adapter and Streamable HTTP MCP client | Contracts, delegation, HTTP clients and MCP SDK. No commerce or database imports |
-| `apps/api/chat.py`, `apps/api/delegation.py` and `apps/api/db/threads.py` | Authenticated web routes, grant registry, actor-scoped turn persistence and SSE replay | Session resolver, SQLAlchemy, controller and event log |
+| `apps/api/genie` | Bounded Gemini tool-calling agent (`agent.py`), deterministic controller, conversation/Hinglish parsers (`language.py`, `hinglish.py`, `conversation.py`), and Streamable HTTP MCP client (`client.py`). No `place_order`/`cancel_order` tools exposed to LLM; no commerce or DB imports | Contracts, delegation, HTTP clients and MCP SDK |
+| `apps/api/chat.py`, `apps/api/delegation.py` and `apps/api/db/threads.py` | Authenticated web routes, grant registry, actor-scoped turn persistence, owner `genie_events` order-status lookup (`Threads.order_statuses`) and SSE replay | Session resolver, SQLAlchemy, controller and event log |
 | `evals` | Private input validation, independent eligibility and timeline checks, telemetry and deterministic HTTP driver | Standard library, HTTPX, SQLAlchemy. No service imports or hosted target |
 | `tests/python/phase6_local.py` | Opt-in run against disposable PostgreSQL with a fresh Python process per repetition | Test setup, local evaluation runner and private fixtures |
 
@@ -94,7 +94,7 @@ FastAPI mounts `/mcp` only when configured. The Host allowlist contains loopback
 
 REST and MCP share the 16 KiB JSON limit and raw numeric precision checks. Batch calls and query strings are refused. The sessionless transport needs no mapping from a protocol connection to a cart.
 
-The Python adapter bounds the body, checks its original numeric precision and supplies those bytes to the official stateless Streamable HTTP transport. It reads [the discovery snapshot](docs/mcp-tools.json) for schemas, normalizes aliases, checks field dependencies and validates results before commit. [Schema tests](tests/python/test_tool_schemas.py) pin the reviewed digest and check both directions.
+The Python adapter bounds the body, checks its original numeric precision and supplies those bytes to the official stateless Streamable HTTP transport. It reads [the discovery snapshot](docs/mcp-tools.json) for schemas (using RE2/ECMA-262-compatible `pattern` + `not.const` instead of regex lookaheads so strict clients such as MCP Inspector v2.20.0 validate error payloads), normalizes aliases, checks field dependencies and validates results before commit. [Schema tests](tests/python/test_tool_schemas.py) pin the reviewed digest (`f3e3fde8…`) and check both directions.
 
 All eight tools dispatch to the same commerce service as REST. Unknown tools use a protocol error. A successful result or tool-level refusal contains structured data and equivalent JSON text. Database exceptions yield a fixed message. Only read failures may be retried automatically.
 
@@ -149,7 +149,11 @@ PostgreSQL triggers append minimal cart, order and thread changes in the origina
 
 ### Follow-up requests and voice
 
-The parser handles bounded English, Roman Hindi and Devanagari inputs. It checks standalone confirmations before normalizing other phrases. The controller retains search filters, meal and a one-turn budget question in private state. When narrowing offers, it combines exclusions, keeps the tighter diet, spending and time limits, and intersects spice ranges. It queries MCP again before showing results. A clarification clears previous choices. The browser puts completed local speech into the ordinary editable input. No audio endpoint or new model dependency is involved.
+The parser handles bounded English, Roman Hindi and Devanagari inputs. With `GENIE_LIVE=true`, `apps/api/genie/agent.py` runs a bounded conversational Gemini loop (max 4 rounds) over authenticated HTTP MCP, keeping `approve`, `decline`, `reset`, and explicit UUID `cancel`/`track` button actions deterministic, enforcing truthful `My usual` and budget/add grounding, stripping generic query fillers (`khana`, `food`, etc.), and falling back locally on provider errors or `429` limits. `Threads.order_statuses` reads only the owner's committed `twiggy.genie_events` feed so `My usual` accurately detects in-transit REST/MCP orders. The browser `Voice.tsx` uses the Web Speech API with `processLocally = false` (audio goes to the browser vendor, disclosed in the composer) to populate the editable input, and local-only `speechSynthesis` for `Read preview`/`Mute`. No audio endpoint or stored audio is used.
+
+## Hosted topology (Railway + Supabase)
+
+Production runs as **one container** on **Railway EU West (Amsterdam)** (`TWIGGY_CLOCK_IST=19:00`, `GENIE_LIVE=true`) connected over TLS to **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) role. Migrations run `0001_phase4` → `0002_genie` → `0003_extras` → `0004_optional_budget` → `0005_user_names`. `Confirm email` is disabled on Supabase Free without custom SMTP; `AccountPanel.tsx` retains the OTP confirmation UI for SMTP/Pro deployments. `TWIGGY_TRUSTED_PROXY` is unset on Railway, so per-peer rate limits use Railway's edge IP. Single-replica execution preserves in-memory `Delegations` and `Limits`.
 
 ## Preferences and group orders
 

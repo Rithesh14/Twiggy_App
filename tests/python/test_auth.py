@@ -31,6 +31,8 @@ def test_confirmation_revalidates_with_provider(monkeypatch: pytest.MonkeyPatch)
         calls.append(request.url.path)
         assert request.headers["apikey"] == "fixture"
         if request.url.path == "/auth/v1/signup":
+            body = json.loads(request.content)
+            assert body["data"] == {"first_name": "Priya", "last_name": "Sharma"}
             return httpx.Response(200, json=user)
         if request.url.path == "/auth/v1/verify":
             data = json.loads(request.content)
@@ -47,15 +49,28 @@ def test_confirmation_revalidates_with_provider(monkeypatch: pytest.MonkeyPatch)
                 },
             )
         assert request.headers["authorization"] == "Bearer test-access"
-        return httpx.Response(200, json={**user, "id": str(identity)})
+        return httpx.Response(
+            200,
+            json={
+                **user,
+                "id": str(identity),
+                "user_metadata": {"first_name": "Priya", "last_name": "Sharma"},
+            },
+        )
 
     monkeypatch.setattr(
         httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(provider))
     )
-    signup = Signup(email=CODE.email, password="Synthetic fixture 2026!")
+    signup = Signup(
+        email=CODE.email,
+        password="abcde12@",
+        first_name="Priya",
+        last_name="Sharma",
+    )
     assert authenticate(URL, "fixture", signup) is None
     result = authenticate(URL, "fixture", CODE)
     assert result and result.actor == identity and result.expires == expiry
+    assert (result.first_name, result.last_name) == ("Priya", "Sharma")
     assert calls == ["/auth/v1/signup", "/auth/v1/verify", "/auth/v1/user"]
 
 

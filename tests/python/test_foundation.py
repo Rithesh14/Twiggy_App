@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from apps.api.application import create_app
 from apps.api.config import Settings
-from apps.api.contracts import Evaluation, Login, Profile
+from apps.api.contracts import Evaluation, Login, Profile, Signup
 from apps.api.logs import request_record
 
 
@@ -68,6 +68,45 @@ def test_request_logs_exclude_untrusted_fields(capfd: pytest.CaptureFixture[str]
 def test_login_matches_reference_validation(email: str, password: str):
     with pytest.raises(ValidationError):
         Login(email=email, password=password)
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["abcde12@", "Rithesh12$", "Local23&", "Synthetic fixture 2026!"],
+)
+def test_signup_accepts_new_password_policy(password: str):
+    signup = Signup(
+        email="example@host.test",
+        password=password,
+        first_name="  Priya ",
+        last_name="Sharma  ",
+    )
+    assert (signup.first_name, signup.last_name) == ("Priya", "Sharma")
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "abcdefghijkl",
+        "abcdefg@",
+        "abcdef12",
+        "abcd123@",
+        "abcde1@",
+        "a" * 70 + "12@",
+        "abcde12 ",
+    ],
+)
+def test_signup_rejects_weak_or_oversized_passwords(password: str):
+    with pytest.raises(ValidationError):
+        Signup(email="example@host.test", password=password)
+
+
+@pytest.mark.parametrize("bad_name", ["", "   ", "a\x00b", "x" * 81])
+def test_signup_rejects_invalid_names(bad_name: str):
+    with pytest.raises(ValidationError):
+        Signup(email="example@host.test", password="abcde12@", first_name=bad_name)
+    with pytest.raises(ValidationError):
+        Signup(email="example@host.test", password="abcde12@", last_name=bad_name)
 
 
 @pytest.mark.parametrize("key", ["  ", "x" * 4097])

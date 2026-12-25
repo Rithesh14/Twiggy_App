@@ -1,3 +1,4 @@
+import { groupRequest, sameReview, type Payload } from "./groupApi.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Cart, type Chat, type Order, human, money } from "./chat.ts";
 
@@ -6,18 +7,34 @@ type Listing = {
   restaurants: { id: string; name: string }[];
   groups: { cart_id: string; name: string; owner: boolean }[];
 };
-type Invitation = { restaurant: string; diet: string; excluded: string[]; count: number };
+type Invitation = {
+  restaurant: string;
+  diet: string;
+  excluded: string[];
+  count: number;
+  already_member?: boolean;
+  city_mismatch?: boolean;
+  is_open?: boolean;
+  cart_id?: string;
+};
+type Member = { seat: string; name: string };
 type Room = {
   cart_id: string;
   restaurant: string;
   owner: boolean;
   seat: string;
+  member_name?: string;
   seats: string[];
+  members?: Member[];
   count: number;
   review_active: boolean;
   limit: number;
+  effective_limit?: number;
+  remaining?: number;
+  profile_capped?: boolean;
   mine: Record<string, number>;
   menu: NonNullable<Chat["options"]>;
+  city_mismatch?: boolean;
   cart: Cart;
   invite: string | null;
   expires_at: string;
@@ -29,20 +46,32 @@ type Quote = {
   expires_at: string;
   requires_second_confirmation: boolean;
 };
-type Payload = Record<string, unknown>;
+const itemUnavailable =
+  "That dish is no longer available. Choose another dish from the group menu.";
 
-async function request<T>(data: Payload, path = "groups"): Promise<T> {
-  const response = await fetch(`/api/${path}`, {
-    method: path === "cart" ? "PATCH" : "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-    signal: AbortSignal.timeout(15000),
-  });
-  const result = await response.json();
-  if ((!response.ok || result.ok === false) && result.code !== "RECONFIRM_REQUIRED") {
-    throw new Error(typeof result.code === "string" ? result.code : result.error || "UNAVAILABLE");
+function memberLabels(room: Room) {
+  const list: Member[] =
+    room.members && room.members.length > 0
+      ? room.members
+      : room.seats.map((seat) => ({
+          seat,
+          name: seat === room.seat ? (room.member_name ?? "") : "",
+        }));
+  const counts = new Map<string, number>();
+  for (const m of list) {
+    const key = m.name.trim().toLowerCase();
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return result;
+  const format = (seat: string, name: string, fallback: string) => {
+    const clean = name.trim();
+    if (!clean) return `${fallback} ${seat.slice(0, 6)}`;
+    return (counts.get(clean.toLowerCase()) ?? 0) > 1 ? `${clean} (${seat.slice(0, 6)})` : clean;
+  };
+  return {
+    list,
+    header: format(room.seat, room.member_name ?? "", "Seat"),
+    guest: (seat: string, name: string) => format(seat, name, "guest"),
+  };
 }
 
 export function Groups({ invite }: { invite: string | undefined }) {
@@ -55,11 +84,20 @@ export function Groups({ invite }: { invite: string | undefined }) {
   const [quote, setQuote] = useState<Quote>();
   const [order, setOrder] = useState<Order>();
   const [notice, setNotice] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [pendingSave, setSaving] = useState(false);
+  const [stale, setStale] = useState(false);
+  const saving = pendingSave || stale;
   const sequence = useRef(0);
   const busy = useRef(false);
   const pending = useRef(false);
   const key = room?.cart_id;
+  const reviewId = quote?.confirmation_id;
+  const inviteToken = room?.invite;
+  useEffect(() => {
+    void inviteToken;
+    setCopied(false);
+  }, [inviteToken]);
 
   const accept = useCallback(
     (next: Room) => {
@@ -68,7 +106,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
         invite: next.invite ?? (old?.expires_at === next.expires_at ? old.invite : null),
       }));
       if (!quote) return;
-      if (JSON.stringify(quote.cart) !== JSON.stringify(next.cart)) {
+      if (!sameReview(quote.cart, next.cart)) {
         setQuote(undefined);
         setNotice(
           quote.cart.total === next.cart.total
@@ -100,14 +138,14 @@ export function Groups({ invite }: { invite: string | undefined }) {
       const id = ++sequence.current;
       try {
         if (key) {
-          const next = await request<Room | { order_id: string }>({
+          const next = await groupRequest<Room | { order_id: string }>({
             action: "read",
             cart_id: key,
-            review: quote?.confirmation_id,
+            review: reviewId,
           });
           if (id !== sequence.current) return;
           if ("order_id" in next) {
-            const result = await request<{ order: Order }>(
+            const result = await groupRequest<{ order: Order }>(
               { order_id: next.order_id },
               "orders/track",
             );
@@ -118,19 +156,33 @@ export function Groups({ invite }: { invite: string | undefined }) {
             }
           } else accept(next);
         } else if (invite) {
-          const details = await request<Invitation>({ action: "inspect", invite });
+          const details = await groupRequest<Invitation>({ action: "inspect", invite });
           if (id === sequence.current) setInfo(details);
         } else {
-          const list = await request<Listing>({ action: "list" });
+          const list = await groupRequest<Listing>({ action: "list" });
           if (id === sequence.current) setListing(list);
         }
-      } catch {
+        if (id === sequence.current) setStale(false);
+      } catch (err) {
         if (id === sequence.current) {
-          setQuote(undefined);
-          setInfo(undefined);
-          setListing(undefined);
-          setNotice("Group unavailable. Check the invitation or reopen to reconnect.");
-          setRoom(undefined);
+          if (
+            err instanceof Error &&
+            ["ACCESS_LOST", "NOT_FOUND", "FORBIDDEN", "GROUP_CLOSED"].includes(err.message)
+          ) {
+            setQuote(undefined);
+            setInfo(undefined);
+            setListing(undefined);
+            setRoom(undefined);
+            setNotice("Group unavailable. Check your invitation or access.");
+          } else {
+            // Preserve the visible review on a transient outage. While stale,
+            // all writes are blocked until accept() rechecks the same quote.
+            if (err instanceof Error && err.message === "ITEM_UNAVAILABLE") {
+              setQuote(undefined);
+              setNotice(itemUnavailable);
+            }
+            setStale(true);
+          }
         }
       } finally {
         polling = false;
@@ -149,7 +201,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
       sequence.current++;
       clearInterval(timer);
     };
-  }, [key, order, invite, accept, quote]);
+  }, [key, order, invite, accept, reviewId]);
 
   async function run(fn: () => Promise<void>) {
     if (busy.current) return;
@@ -164,13 +216,35 @@ export function Groups({ invite }: { invite: string | undefined }) {
       pending.current = true;
       const code = e instanceof Error ? e.message : "";
       setNotice(
-        code === "DIET_CONFLICT"
-          ? "The basket conflicts with shared restrictions. Ask the owner to update it before joining."
-          : code === "BUDGET_EXCEEDED"
-            ? "A spending limit would be exceeded."
-            : code === "CART_CHANGED"
-              ? "Someone edited this group. Check the latest basket."
-              : "Could not verify this action. Check your group before trying again.",
+        code === "ITEM_UNAVAILABLE"
+          ? itemUnavailable
+          : code === "ACCESS_LOST"
+            ? "Group unavailable. Check your invitation or access."
+            : code === "ALREADY_MEMBER"
+              ? "You’re already in this group. Open it from Group order."
+              : code === "GROUP_FULL"
+                ? "This group is full (8 of 8 members)."
+                : code === "CITY_CONFLICT"
+                  ? "This group is for a different city than your profile. Update your city in Edit profile to join."
+                  : code === "RESTAURANT_CLOSED"
+                    ? "This kitchen is currently closed."
+                    : code === "ALLERGEN_CONFLICT"
+                      ? "The group basket contains an excluded allergen. Ask the owner to update it before joining."
+                      : code === "SAFETY_UNKNOWN"
+                        ? "Food labels could not be verified. Check the basket before trying again."
+                        : code === "DIET_CONFLICT"
+                          ? "The basket conflicts with shared restrictions. Ask the owner to update it before joining."
+                          : code === "BUDGET_EXCEEDED"
+                            ? "A spending limit would be exceeded."
+                            : code === "ETA_EXCEEDED"
+                              ? "Delivery time exceeds the active limit."
+                              : code === "PROFILE_REQUIRED"
+                                ? "Save your delivery profile before using group orders."
+                                : code === "CART_CHANGED"
+                                  ? "Someone edited this group. Check the latest basket."
+                                  : code === "INVALID_REQUEST"
+                                    ? "Check your contribution limit and agreement box, then try again."
+                                    : "Could not verify this action. Check your group before trying again.",
       );
     } finally {
       busy.current = false;
@@ -182,7 +256,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
   const version = { cart_id: key, expected_version: room?.cart.version };
   function manage(action: string, fields: Payload = {}) {
     return run(async () => {
-      const next = await request<Room | { closed: true }>({ action, ...version, ...fields });
+      const next = await groupRequest<Room | { closed: true }>({ action, ...version, ...fields });
       if ("closed" in next) {
         setRoom(undefined);
         setQuote(undefined);
@@ -195,7 +269,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
   function edit(dish_id: string, operation: string, quantity?: number) {
     return run(async () => {
       setQuote(undefined);
-      await request(
+      await groupRequest(
         { ...version, dish_id, operation, quantity, request_id: crypto.randomUUID() },
         "cart",
       );
@@ -203,10 +277,10 @@ export function Groups({ invite }: { invite: string | undefined }) {
     });
   }
   function approve() {
-    if (!quote) return;
+    if (!quote || saving) return;
     return run(async () => {
       setQuote(undefined);
-      const result = await request<Quote | { order: Order }>(
+      const result = await groupRequest<Quote | { order: Order }>(
         { confirmation_id: quote.confirmation_id, request_id: crypto.randomUUID() },
         "orders/place",
       );
@@ -221,15 +295,29 @@ export function Groups({ invite }: { invite: string | undefined }) {
   }
   const cart = room?.cart;
   const rules = cart?.effective_constraints;
+  const people = room ? memberLabels(room) : undefined;
   const valid = Number.isInteger(+limit) && +limit > 0 && +limit <= 21474836;
   const contribution = (
     <label>
       My contribution limit (₹)
       <input type="number" min={1} value={limit} onChange={(e) => setLimit(e.target.value)} />
+      <small>Capped by your saved profile budget if lower.</small>
     </label>
   );
   return (
     <>
+      {stale && (
+        <p role="alert" className="warn">
+          Group updates paused.{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => window.dispatchEvent(new Event("twiggy-groups"))}
+          >
+            Retry
+          </button>
+        </p>
+      )}
       {notice && (
         <p role="status" className="warn">
           {notice}
@@ -249,6 +337,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
               (action) => (
                 <button
                   key={action}
+                  aria-label={`${action === "track" ? "Track" : "Cancel"} order · ${order.order_id.slice(0, 8)}`}
                   className="chip"
                   type="button"
                   disabled={saving}
@@ -256,7 +345,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
                     run(async () =>
                       setOrder(
                         (
-                          await request<{ order: Order }>(
+                          await groupRequest<{ order: Order }>(
                             { order_id: order.order_id },
                             `orders/${action}`,
                           )
@@ -271,18 +360,22 @@ export function Groups({ invite }: { invite: string | undefined }) {
             )}
           </div>
         </section>
-      ) : room && cart && rules ? (
+      ) : room && cart && rules && people ? (
         <section>
           <p>
-            <strong>{room.restaurant}</strong> · {room.owner ? "Owner" : "Guest"} · Seat{" "}
-            {room.seat.slice(0, 6)} · {room.count} of 8 members
+            <strong>{room.restaurant}</strong> · {room.owner ? "Owner" : "Guest"} · {people.header}{" "}
+            · {room.count} of 8 members
           </p>
           <p>
             {rules.diet} ·{" "}
             {rules.exclude_allergens.length
               ? `Exclude ${rules.exclude_allergens.map(human).join(", ")}`
               : "No shared exclusions"}{" "}
-            · My limit {money(room.limit)}
+            ·{" "}
+            {room.profile_capped && room.effective_limit !== undefined
+              ? `My limit ${money(room.effective_limit)} (profile budget; entered ${money(room.limit)})`
+              : `My limit ${money(room.effective_limit ?? room.limit)}`}
+            {room.remaining !== undefined ? ` · ${money(room.remaining)} left` : ""}
           </p>
           {room.owner && (
             <>
@@ -298,6 +391,24 @@ export function Groups({ invite }: { invite: string | undefined }) {
               )}
               <small>Links last 15 minutes. Send privately to invited guests only.</small>
               <div className="choices">
+                {room.invite && Date.parse(room.expires_at) > Date.now() && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={async () => {
+                      const url = `${location.origin + location.pathname}#join=${room.invite}`;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        setCopied(true);
+                        setNotice("Invite link copied.");
+                      } catch {
+                        setNotice("Select and copy the invite link above.");
+                      }
+                    }}
+                  >
+                    {copied ? "Copied" : "Copy link"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="link"
@@ -306,17 +417,17 @@ export function Groups({ invite }: { invite: string | undefined }) {
                 >
                   New invite link
                 </button>
-                {room.seats
-                  .filter((seat) => seat !== room.seat)
-                  .map((seat) => (
+                {people.list
+                  .filter((member) => member.seat !== room.seat)
+                  .map((member) => (
                     <button
                       type="button"
-                      key={seat}
+                      key={member.seat}
                       className="link"
                       disabled={saving}
-                      onClick={() => manage("revoke", { seat })}
+                      onClick={() => manage("revoke", { seat: member.seat })}
                     >
-                      Remove guest {seat.slice(0, 6)}
+                      Remove {people.guest(member.seat, member.name)}
                     </button>
                   ))}
               </div>
@@ -327,7 +438,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
               <div className="group-line" key={d.dish_id}>
                 <div className="spread">
                   <span>
-                    {d.quantity} × {d.name}
+                    {d.quantity} × {d.name}{" "}
                   </span>
                   <b>{money(d.line_total)}</b>
                 </div>
@@ -340,7 +451,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
                           type="button"
                           className="chip"
                           key={delta}
-                          aria-label={`${delta < 0 ? "Decrease" : "Increase"} mine ${d.dish_id}`}
+                          aria-label={`${delta < 0 ? "Decrease" : "Increase"} mine ${d.dish_id} · ${d.name}`}
                           disabled={
                             saving ||
                             n < 1 ||
@@ -357,6 +468,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
                       type="button"
                       className="link"
                       disabled={saving}
+                      aria-label={`Remove mine · ${d.name}`}
                       onClick={() => edit(d.dish_id, "remove")}
                     >
                       Remove mine ({room.mine[d.dish_id]})
@@ -368,8 +480,8 @@ export function Groups({ invite }: { invite: string | undefined }) {
             <h3>Group total {money(cart.total)}</h3>
             <p>
               Fees {money(cart.fees)} ·{" "}
-              {cart.eta_minutes ? `${cart.eta_minutes} min` : "Choose a dish"} · Group cap{" "}
-              {money(rules.max_total)}
+              {cart.eta_minutes !== null ? `${cart.eta_minutes} min` : "Choose a dish"} ·{" "}
+              {rules.max_total == null ? "No group cap" : `Group cap ${money(rules.max_total)}`}
             </p>
             {cart.items.length > 0 &&
               cart.blockers.map((b) => (
@@ -402,7 +514,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
                   type="button"
                   disabled={saving}
                   onClick={() =>
-                    run(async () => setQuote(await request<Quote>(version, "orders/preview")))
+                    run(async () => setQuote(await groupRequest<Quote>(version, "orders/preview")))
                   }
                 >
                   Review group
@@ -419,7 +531,17 @@ export function Groups({ invite }: { invite: string | undefined }) {
           </button>
           <h3 className="group-line">Menu</h3>
           {!room.menu.length && (
-            <p>No further items fit right now. Check the hours, limits and restrictions.</p>
+            <p>
+              {room.city_mismatch
+                ? "This kitchen is in a different city than your profile. Update your city in Edit profile to browse its menu."
+                : room.profile_capped &&
+                    room.effective_limit !== undefined &&
+                    room.remaining !== undefined
+                  ? `No more items fit within your ${money(room.effective_limit)} profile budget (${money(room.remaining)} left). Remove an item or raise your budget in Edit profile.`
+                  : room.remaining !== undefined
+                    ? `No more items fit within your ${money(room.remaining)} remaining limit. Remove an item or check restrictions.`
+                    : "No further items fit right now. Check the hours, limits and restrictions."}
+            </p>
           )}
           {room.menu.map((d) => (
             <div key={d.dish_id} className="group-line spread">
@@ -437,6 +559,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
                 className="chip"
                 type="button"
                 disabled={saving}
+                aria-label={`Add ${d.dish_id} · ${d.name}`}
                 onClick={() => edit(d.dish_id, "add")}
               >
                 Add {d.dish_id}
@@ -445,12 +568,43 @@ export function Groups({ invite }: { invite: string | undefined }) {
           ))}
         </section>
       ) : invite ? (
-        info && (
+        info &&
+        (info.already_member && info.cart_id ? (
+          <>
+            <p>
+              You’re already in <strong>{info.restaurant}</strong> ({info.count} of 8 seats).
+            </p>
+            <button
+              className="solid"
+              type="button"
+              disabled={saving}
+              onClick={() => manage("read", { cart_id: info.cart_id })}
+            >
+              Open group
+            </button>
+          </>
+        ) : (
           <>
             <p>
               Join {info.restaurant} · {info.count} of 8 seats · {info.diet}
             </p>
             {!!info.excluded.length && <p>Excludes {info.excluded.map(human).join(", ")}</p>}
+            {info.city_mismatch && (
+              <p role="alert" className="warn">
+                This group is for a different city than your profile. Change your city in Edit
+                profile to join.
+              </p>
+            )}
+            {info.is_open === false && (
+              <p role="alert" className="warn">
+                This kitchen is currently closed.
+              </p>
+            )}
+            {info.count >= 8 && (
+              <p role="alert" className="warn">
+                This group is full (8 of 8 members).
+              </p>
+            )}
             {contribution}
             <label>
               <input
@@ -464,13 +618,20 @@ export function Groups({ invite }: { invite: string | undefined }) {
             <button
               className="solid"
               type="button"
-              disabled={saving || !consent || !valid}
+              disabled={
+                saving ||
+                !consent ||
+                !valid ||
+                info.city_mismatch ||
+                info.is_open === false ||
+                info.count >= 8
+              }
               onClick={() => manage("join", { invite, consent, limit: +limit })}
             >
               Join group
             </button>
           </>
-        )
+        ))
       ) : (
         listing && (
           <>
@@ -483,7 +644,8 @@ export function Groups({ invite }: { invite: string | undefined }) {
                   onClick={() =>
                     run(async () =>
                       setOrder(
-                        (await request<{ order: Order }>({ order_id: id }, "orders/track")).order,
+                        (await groupRequest<{ order: Order }>({ order_id: id }, "orders/track"))
+                          .order,
                       ),
                     )
                   }

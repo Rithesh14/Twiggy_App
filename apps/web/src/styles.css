@@ -2,15 +2,28 @@
 
 body {
   margin: 0;
-  background: #f7f5ed;
-  color: #113e37;
-  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f5f3ec;
+  color: #0e3a32;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 .account-form fieldset {
   display: grid;
+  gap: 0.65rem;
+  margin-block: 0.5rem 0.75rem;
+}
+
+.account-form .profile-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
-  margin-block: 1rem;
+}
+
+.account-form .field-hint {
+  margin-top: -0.35rem;
+  font-size: 0.78rem;
+  color: #5b6e66;
 }
 
 .account-form label:not(.inline-flex) {
@@ -20,25 +33,99 @@ body {
 
 .account-form :is(input:not([type="checkbox"]), select) {
   width: 100%;
-  border: 1px solid #829893;
-  border-radius: 0.5rem;
+  border: 1px solid #c9d2c8;
+  border-radius: 0.65rem;
   padding: 0.55rem 0.75rem;
+  background: #fff;
+  color: #0e3a32;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.account-form :is(input:not([type="checkbox"]), select):focus-visible {
+  outline: none;
+  border-color: #0e3a32;
+  box-shadow: 0 0 0 3px #d5e6df;
+}
+
+.account-form .password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-top: -0.35rem;
+}
+
+.account-form .password-field input {
+  padding-right: 2.75rem;
+}
+
+.account-form .password-toggle {
+  position: absolute;
+  right: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #52675e;
+  cursor: pointer;
+}
+
+.account-form .password-toggle:hover {
+  background: #eff3ee;
+  color: #0e3a32;
+}
+
+.account-form .password-toggle:focus-visible {
+  outline: 2px solid #0e3a32;
+  outline-offset: 1px;
+}
+
+.account-form .password-rules {
+  display: grid;
+  gap: 0.2rem;
+  margin: -0.15rem 0 0.15rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+  color: #5b6e66;
+}
+
+.account-form .password-rules li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.account-form .password-rules li.met {
+  color: #146c43;
+  font-weight: 500;
 }
 
 .account-form .allergen-options {
-  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 0.6rem;
+  font-size: 0.88rem;
 }
 
 .account-primary {
   justify-self: start;
-  border-radius: 2rem;
-  background: #113e37;
-  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  background: #0e3a32;
+  padding: 0.65rem 1.2rem;
   color: white;
   font-weight: 600;
+  transition: background-color 140ms ease;
 }
 
 .account-link {
+  cursor: pointer;
+  font-size: 0.9em;
+  text-underline-offset: 4px;
   color: #15524a;
   text-decoration: underline;
 }
@@ -47,4 +134,165 @@ body {
 .account-link:focus-visible {
   outline: 3px solid #147669;
   outline-offset: 3px;
+}
+
+.welcome {
+  display: grid;
+  grid-template-columns: 44% 1fr;
+  max-width: 880px;
+  margin: clamp(24px, 7vh, 80px) auto;
+  background: #fffef9;
+  border: 1px solid #dedbcc;
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 12px 30px #46371a0b;
+}
+.poster {
+  display: grid;
+  align-content: center;
+  padding: 36px;
+  background: #15493e;
+  color: #fff6da;
+  border-bottom: 14px solid transparent;
+  border-image: repeating-linear-gradient(90deg, #f87b43 0 22px, #ffe8b2 22px 44px) 14;
+}
+.poster span,
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+.poster span {
+  color: #ffd097;
+}
+.poster h2 {
+  font:
+    clamp(3rem, 5vw, 4.7rem) / 0.98 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 18px 0;
+}
+.poster .platter {
+  width: 95%;
+  justify-self: center;
+}
+.welcome #delivery {
+  align-self: center;
+  margin-block: 0;
+  box-shadow: none;
+  background: transparent;
+}
+#delivery h2 {
+  font:
+    bold 2rem Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+#delivery .hint,
+#delivery small {
+  font-size: 0.89rem;
+  color: #52675e;
+  margin-top: 6px;
+}
+#delivery .account-form label {
+  font-weight: 600;
+  font-size: 0.93rem;
+}
+#delivery :is(input, select) {
+  background: white;
+  font-weight: 400;
+  min-width: 0;
+  font-size: 1rem;
+  accent-color: #124a3e;
+}
+#delivery .account-primary {
+  width: 100%;
+  padding: 13px;
+  cursor: pointer;
+}
+#delivery .account-primary:hover {
+  background: #206154;
+}
+@media (max-width: 700px) {
+  .welcome {
+    grid-template-columns: 1fr;
+    margin-top: 20px;
+  }
+  .poster {
+    padding: 16px 22px;
+    grid-template-columns: 1fr 42%;
+    align-items: center;
+    border-bottom-width: 8px;
+  }
+  .poster h2 {
+    font-size: clamp(2rem, 8vw, 3rem);
+    margin: 4px 0;
+  }
+  .poster span {
+    font-size: 0.58rem;
+  }
+  .poster .platter {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  #delivery {
+    padding: 22px;
+  }
+}
+
+.profile-editor {
+  margin: auto;
+  width: min(94vw, 31rem);
+  padding: 0;
+  background: #fff;
+  border: 1px solid #e3e0d3;
+  border-radius: 20px;
+  color: inherit;
+  max-height: 92dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd3ca transparent;
+  overscroll-behavior: contain;
+  box-shadow: 0 24px 64px #08261f38;
+}
+.profile-editor::backdrop {
+  background: #0b261fa6;
+  backdrop-filter: blur(4px);
+}
+.profile-editor #delivery {
+  margin: 0;
+  max-width: none;
+  border-radius: 20px;
+  background: transparent;
+  box-shadow: none;
+  padding: 22px 26px;
+}
+.profile-editor #account-heading {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.55rem;
+  letter-spacing: -0.03em;
+}
+.profile-editor #delivery .hint {
+  margin-top: 2px;
+  margin-bottom: 10px;
+  font-size: 0.85rem;
+}
+.profile-editor .account-form {
+  margin-top: 6px;
+}
+.profile-editor .account-form .allergen-options {
+  border-top: 1px solid #eceae0;
+  padding-top: 10px;
+  margin-block: 0.2rem 0.5rem;
+}
+.profile-editor #delivery .account-form .account-primary {
+  margin-top: 4px;
+}
+@media (max-width: 520px) {
+  .account-form .profile-row {
+    grid-template-columns: 1fr;
+  }
+  .account-form .allergen-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

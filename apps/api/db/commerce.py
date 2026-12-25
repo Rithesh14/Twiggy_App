@@ -11,7 +11,7 @@ from sqlalchemy import Connection, delete, insert, select, text, update
 from ..commerce.cart import Snapshot, propose
 from ..commerce.policy import Restrictions
 from ..commerce.wire import Data, Denial
-from .identity import bind_actor, digest
+from .identity import bind_actor, delivery_profile, digest
 from .schema import cart_lines, cart_receipts, carts, dishes, profiles, restaurants
 
 
@@ -38,7 +38,7 @@ def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
             select(cart_lines).where(cart_lines.c.user_id == actor).order_by(cart_lines.c.dish_id)
         ).mappings()
     ]
-    if bool(lines) != (cart["diet"] is not None and cart["cap_paise"] is not None):
+    if bool(lines) != (cart["diet"] is not None) or (not lines and cart["cap_paise"] is not None):
         raise RuntimeError("Inconsistent cart limits")
     ids = [line["dish_id"] for line in lines]
     if "dish_id" in q:
@@ -55,7 +55,7 @@ def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
         vendors[row[restaurants.c.id]] = {k.name: row[k] for k in restaurants.c}
         if row[dishes.c.id] is not None:
             items[row[dishes.c.id]] = {k.name: row[k] for k in dishes.c}
-    return Snapshot(cart, dict(profile), lines, items, vendors)
+    return Snapshot(cart, delivery_profile(db, dict(profile)), lines, items, vendors)
 
 
 def save(

@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "search_restaurants",
-      "description": "Find open restaurants and eligible additions in the profile city at 19:00 IST. Use restaurant_name for an exact vendor, query for dish text, min_rating for the restaurant and min_dish_rating for dishes. Prices in INR, ETA in minutes, spice 0–5. max_price is per portion. strict_under applies to max_total. Browsing does not save restrictions. Repeat them on add_to_cart. History is unavailable.",
+      "description": "Find open restaurants and eligible additions in the profile city using the current IST time or the configured simulation clock. Use restaurant_name for an exact vendor, query for dish text, min_rating for the restaurant and min_dish_rating for dishes. Prices in INR, ETA in minutes, spice 0–5. max_price is per portion. strict_under applies to max_total. Browsing does not save restrictions. Repeat them on add_to_cart. With history enabled, prefer_usual returns eligible previously delivered dishes.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -412,7 +412,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -765,7 +768,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -1279,7 +1285,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -1513,7 +1522,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -1933,7 +1945,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -2065,7 +2080,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -2451,7 +2469,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",
@@ -2578,7 +2599,10 @@
               },
               "code": {
                 "type": "string",
-                "pattern": "^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$"
+                "pattern": "^[A-Z][A-Z0-9_]*$",
+                "not": {
+                  "const": "RECONFIRM_REQUIRED"
+                }
               },
               "message": {
                 "type": "string",

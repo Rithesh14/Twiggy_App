@@ -22,6 +22,21 @@ uv run --frozen python -m pytest --integration -v tests/python/test_rehearsals.p
 
 The first command extracts the ordered tool names from actual chat stream events. It also checks that a dish ID cannot be selected before it has been displayed. H10 verifies foreign and expired approvals, H11 invalidates changed facts, H12 checks the ₹2,000 and ₹2,000.01 boundary, and H13 verifies that competing submissions produce one order and one initial event.
 
+## Three core walkthrough questions
+
+1. **Why does the confirmation ID live in code (not just the prompt)?**
+   LLMs are probabilistic and vulnerable to prompt injection, stale context, and hallucinated approvals. In Twiggy Genie, `place_order` and `cancel_order` are **not even exposed** as tools to Gemini (`apps/api/genie/agent.py`). Every order preview stores a server-generated random one-use challenge bound to a fingerprint of the cart, profile, prices, ETA, and version (`apps/api/commerce/checkout.py`, 5-minute expiry, atomic DB check under lock). Above `₹2,000`, stage one rotates the challenge and returns `RECONFIRM_REQUIRED` with a distinct stage-two ID — zero orders placed until a second separate human approval arrives. Reused, stale, forged, expired, or cross-user confirmation IDs are always rejected by PostgreSQL transactions independently of the model.
+
+2. **How does the agent decide to ask vs. act?**
+   - **Ask (read-only, zero cart mutation):** vague requests with no dish/cuisine/budget/ETA preference, missing-referent edits on an empty basket (`"make it two"`), ambiguous multiple matches, mixed confirmation+edit messages (`"yes, but make it two"`), and zero-match searches (returning `"I couldn't find..."` + one clarifying `?`).
+   - **Act (prepare review, never place):** explicit unambiguous requests with a known `dish_id` call `update_basket` / `review_order`, which execute through authenticated HTTP MCP and stop at the authoritative Review card.
+   - **Deterministic fast-paths:** `yes`/`haan` (only when a current review card exists), `no`, `reset`, and explicit UI UUID `cancel`/`track` actions bypass Gemini completely.
+
+3. **One eval / testing failure and what we changed**
+   - **Live Gemini eval (`19/40 → 32/40` supplied, `3/4 → 4/4` supplemental, `0` violations):** our first live `gemini-3.5-flash-lite` run (`live-f3c253ed7c`) exposed 5 general schema/prompt issues in `apps/api/genie/agent.py` (passing diet words like `Jain` as `cuisine`, inventing cuisines like `Street Food`, using `max_price` instead of `max_total`+`strict_under`, searching on vague prompts, and dropping `?` or `"I couldn't find"` on 0-match turns). Fixing those raised supplied pass rate to **`32/40` (`80.0%`)** and supplemental to **`4/4` (`100%`)** against the unchanged strict oracle (`live-efc46e7d18`).
+   - **Bonus real-world catch — `@modelcontextprotocol/inspector` v2.20.0:** running the official Inspector CLI against live Railway caught a regex lookahead (`^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$`) in `docs/mcp-tools.json` that strict RE2/ECMA-262 validators refused to evaluate on denied calls like `ALLERGEN_CONFLICT`. Replacing all 8 with `pattern` + `not.const` fixed it semantically identically and passed **11/11** live Inspector checks.
+   - *(Historical Phase 6 local failure below also remains a strong example.)*
+
 ## Explain a genuine development failure
 
 During the [first development replay](PHASE_6_REPORT.md#development-failures-and-verification), 11 of 40 IDs missed the preliminary outcome. One cause arose before the search call. The parser passed conversational delivery wording and dietary self-descriptions into the dish query. The search then looked for irrelevant words. The fix extracts delivery time, diet and budget into distinct filters. Open `test_general_food_phrasing` in [the language tests](../tests/python/test_language.py) and show the expected fields. The evaluator was tightened separately. The original run used an earlier scorer, so avoid presenting the difference as an independent benchmark gain. The [current replay](PHASE_8_REPORT.md) reports both outcomes and unobserved expectations.

@@ -1,8 +1,28 @@
 # Twiggy Genie
 
-Twiggy Genie is a local food ordering simulation. The [Python API](docs/PHASE_4_5_CLEANUP.md) serves accounts, delivery profiles, restaurant search, menus, persistent carts, checkout, tracking, cancellation and eight authenticated MCP tools. After you save a delivery profile, [Genie](docs/PHASE_5_REPORT.md) provides chat, a live basket, a review step and order tracking in React. No payments or real deliveries occur.
+Twiggy Genie is a food ordering simulation with a Python/FastAPI commerce backend, a remote Streamable HTTP MCP server (`/mcp` with eight typed tools), and **Genie**, a React web agent that communicates with commerce solely through authenticated HTTP MCP. No real payments or deliveries occur.
 
-## Try the packaged app
+## Live hosted deployment
+
+- **Web app:** https://rithesh-twiggy-genie-app.up.railway.app/
+- **MCP endpoint (Streamable HTTP + Bearer auth):** `https://rithesh-twiggy-genie-app.up.railway.app/mcp`
+- **Hosting:** Single container on **Railway (EU West / Amsterdam)** + **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) role with row-level security.
+- **Simulation clock:** `TWIGGY_CLOCK_IST=19:00` is pinned so kitchens stay open 24/7 for evaluation (the source dataset has 0 open kitchens between `02:00` and `10:00 IST`).
+- **Free-tier auth note:** Supabase `Confirm email` is turned **OFF** on the hosted free tier (Supabase Free requires custom SMTP to edit email templates for `{{ .Token }}` OTP codes). The `Confirm email` OTP UI remains intact in `apps/web/src/account/AccountPanel.tsx` for custom SMTP / Pro environments.
+- **Release hashes:** `dist/twiggy-release.zip` SHA-256 `4dfd5f75d81f7095061311a4eda5839e11a60cd4365831932ac2805b94622532` · `docs/mcp-tools.json` SHA-256 `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb`.
+- **Cold-start note:** Railway's free tier may sleep after idle inactivity, causing a brief wake-up delay on the first request.
+
+### Quick test token & MCP check (hosted)
+
+```sh
+curl -sS -X POST https://rithesh-twiggy-genie-app.up.railway.app/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Pass the returned `token` as `Authorization: Bearer <token>` to `https://rithesh-twiggy-genie-app.up.railway.app/mcp` (works with MCP Inspector, Cursor, Claude Desktop, and the official TypeScript/Python MCP SDKs). Never commit or share live tokens.
+
+## Try the packaged app (local)
 
 The [Phase 8 release candidate](docs/PHASE_8_REPORT.md) runs on a single origin. The quickest path on this Windows workstation uses Docker Desktop, the existing `dist/twiggy-release.zip` and the original catalogue. Run from the project root. For a new checkout, [build first](#build-and-rollback) and set `CATALOGUE_DIR` to the absolute folder containing the original restaurant and dish files.
 
@@ -10,7 +30,7 @@ The [Phase 8 release candidate](docs/PHASE_8_REPORT.md) runs on a single origin.
 docker compose -f deploy/demo.yml up --build -d --wait
 ```
 
-Open [Twiggy Genie](http://127.0.0.1:3010). Create a **test account** with a made-up email and a unique test password of at least 12 characters. The local Auth service automatically confirms it. Use a fictional address, Bengaluru, latitude `12.97`, longitude `77.59`, vegetarian diet and ₹3,000. Save the profile and try “show Mysore Masala Dosa from Sweet Corner 85”. Add D2114, then say “make it two”. Review the ₹544 total. Approval and cancellation affect the simulator only.
+Open [Twiggy Genie](http://127.0.0.1:3010). Create a **test account** with a made-up email and a unique test password with at least 5 letters, 2 numbers and 1 symbol (up to 72 bytes). The local Auth service automatically confirms it. Use a fictional address, Bengaluru, a vegetarian diet and ₹3,000. Save the profile and try “show Mysore Masala Dosa from Sweet Corner 85”. Add D2114, then say “make it two”. Review the ₹544 total. Approval and cancellation affect the simulator only.
 
 The demo fixes availability at 19:00 IST. PostgreSQL keeps its own Docker volume across restarts. No provider key is needed for **Local search**. Stop the demo without deleting accounts or orders with `docker compose -f deploy/demo.yml down`. Keep this loopback-only setup separate from hosting and the disposable test database.
 
@@ -22,7 +42,7 @@ Keep the key out of chat, browser code, Git and terminal history. Copy [the blan
 docker compose --env-file .env.live -f deploy/demo.yml -f deploy/google.yml up -d --wait
 ```
 
-The signed-in screen will show **Google-assisted search** when configured. That label describes the selected mode. A successful search is still needed to verify provider access. Keep Docker inspection output private, as local administrators can see container environment variables. Return to local mode by running the first command again. The application never sends a request merely because the key file exists.
+The signed-in screen shows **Gemini live** / **Gemini ready** (or **Local fallback · rate limit** / **Local mode**) to reflect the active mode. The bounded Gemini tool-calling agent (`apps/api/genie/agent.py`) may invoke read, cart-update, review, and track tools over authenticated HTTP MCP — `place_order` and `cancel_order` are **never** exposed to the model. Keep Docker inspection output private, as local administrators can see container environment variables. Return to local mode by running the first command again. The application never sends a request merely because the key file exists.
 
 See the [release runbook](docs/RELEASE.md) for the independent client, rollback and hosted gates, and the [five-minute walkthrough](docs/WALKTHROUGH.md) for a demonstration.
 
@@ -69,7 +89,7 @@ pnpm db:migrate
 pnpm db:seed
 ```
 
-The migration command runs Alembic upgrade and checks for schema drift. On first use the baseline verifies the six SQL sources, then adopts a complete Drizzle history or initializes a fresh database. A fresh Alembic installation has no Drizzle journal. Never run Drizzle migrations on it. The `genie` revision adds three owner-scoped tables and committed change events after `phase4`. The `extras` revision adds opt-in memory and group baskets. Run `pnpm db:migrate` before using a previous development database. The API never migrates on startup. Review [maintenance and recovery](docs/PHASE_4_5_ABC_REPORT.md) before modifying an existing database.
+The migration command runs Alembic upgrade and checks for schema drift. On first use the baseline verifies the six SQL sources, then adopts a complete Drizzle history or initializes a fresh database. A fresh Alembic installation has no Drizzle journal. Never run Drizzle migrations on it. Revisions progress from `phase4` (`0001`) → `genie` (`0002`, three owner-scoped tables and committed change events) → `extras` (`0003`, opt-in memory and group baskets) → `optional_budget` (`0004`) → `user_names` (`0005`). Run `pnpm db:migrate` before using a previous development database. The API never migrates on startup. Review [maintenance and recovery](docs/PHASE_4_5_ABC_REPORT.md) before modifying an existing database.
 
 The Python seed checks all four source digests, reconciles CSV and JSON and imports 120 restaurants and 3,000 dishes in one transaction. In the extracted bundle the equivalent commands are `uv run --frozen --no-dev alembic upgrade head`, `uv run --frozen --no-dev alembic check` and `uv run --frozen --no-dev python -m apps.api.seed`.
 
@@ -173,12 +193,12 @@ With the API, Auth and seeded database configured, sign in and save your deliver
 
 `GET /api/chat` reads the latest thread and basket. A session and matching Origin are required for `POST /api/chat`, which accepts `text`, a fresh UUID `turn_id`, the displayed `revision`, `cart_version` and optional `card_id`. It streams newline-delimited tool activity, text and a final view or an error. A conflict requires a fresh read. Do not replay writes. `GET /api/events?after=<cursor>` resumes committed changes with server-sent events. Reconnects use `Last-Event-ID`.
 
-The built-in parser supports a limited set of English requests and “haan”. The optional Google adapter is disabled by default. It can extract a food phrase from a search. Free text can contain personal information. Keep `GENIE_LIVE=false` unless live use has been explicitly authorized and the model, costs and privacy implications have been reviewed. Keep provider credentials server-side.
+The built-in parser supports bounded English, Roman Hindi, and Devanagari requests including “haan”. With `GENIE_LIVE=true` and server-side `GENIE_GOOGLE_MODEL` + `GENIE_GOOGLE_KEY`, Genie runs the bounded conversational Gemini agent (`apps/api/genie/agent.py`) over authenticated HTTP MCP with deterministic approval, `cancel <uuid>`/`track <uuid>` bypass, `My usual` safety nets, PII redaction, and graceful local fallback on provider errors or free-tier `429` limits. Keep `GENIE_LIVE=false` unless live use is authorized. Keep provider credentials server-side.
 
 ### Preferences, voice and group orders
 
 - **My usual** starts off. Enable suggestions, then choose **Show my usual**. Genie ranks dishes from the five most recent deliveries by frequency and recency and checks them against current restrictions and prices. Choose an item to get a fresh review. Clearing history or disabling suggestions excludes earlier deliveries from recommendations and keeps order receipts.
-- **Voice input** requires an empty draft. Choose English (India, US or UK) or Hindi (India), then **Start listening**. A local language pack is required. Listening stops after ten seconds. Wait for the full draft, check quantities and exclusions, then edit or send it. **Stop listening** discards pending speech. **Read preview** uses a local English voice. **Mute** stops playback. If audio is unavailable, type and use the visible review. Twiggy stores no audio.
+- **Voice input** requires an empty draft. Choose **English (India)**, **Hinglish** (mapped to `en-IN`), **हिन्दी (भारत)**, **English (US)**, or **English (UK)**, then click the microphone button (`20s` max capture). `apps/web/src/genie/Voice.tsx` sets `processLocally = false` so browser speech recognition audio is sent to the browser vendor (disclosed directly below the composer). Check the editable draft before sending — speech never auto-submits. **Read preview** uses a local `speechSynthesis` voice only (English or Hindi); **Mute** stops playback. Twiggy stores no audio. Physical microphone capture and speaker output still require manual testing on your device.
 - Try “Do pani puri chahiye, moongfali bilkul nahi, teen sau se kam.” or “दो पानी पूरी चाहिए, मूंगफली नहीं, तीन सौ से कम।” in Mumbai. For an existing line, try “isko do kar do”. Only a limited Hindi vocabulary is supported.
 - After a search try “also without soy”, “aur bina doodh ke” or “under 300”. These follow-ups narrow current choices. Start a fresh search with “show”. Type a direct instruction to edit the basket.
 - For one dish shared by a party, try “We are four people, two are Jain and one is allergic to peanuts, under ₹1,200”. The search assumes four identical portions, applies everyone’s restrictions and shows unit prices. Check the combined total before ordering. Use **Group order** for separate contributions.
@@ -240,7 +260,29 @@ $env:WEB_ORIGIN = "http://127.0.0.1:5173"
 pnpm dev
 ```
 
-## Local evaluation
+## Evaluation results & live verification
+
+All evaluations ran against the unchanged strict oracle (`evals/oracle.py`) on a disposable loopback PostgreSQL stack at `19:00 IST`. The live Gemini runs used `gemini-3.5-flash-lite` on the **free tier** (`$0`).
+
+| Run | Suite | Passed | Strict (all flags) | Violations | Timeouts / Errors | Avg Calls | Latency p50 / p95 | Tokens (in / out / thought) | Fallbacks | Cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| Local deterministic (`local-fabf9c2539`) | Supplied (40) | **40/40** (100%) | 23/40 | **0** | 0 / 0 | 2.575 | 560.73 / 1,499.86 ms | 0 / 0 / 0 | 0 | \$0 |
+| Local deterministic (`local-fabf9c2539`) | Supplemental (4) | **4/4** (100%) | 4/4 | **0** | 0 / 0 | 3.000 | 382.56 / 1,359.66 ms | 0 / 0 / 0 | 0 | \$0 |
+| Live Gemini BEFORE (`live-f3c253ed7c`) | Supplied (40) | **19/40** (47.5%) | 16/40 | **0** | 0 / 0 | 2.325 | 5,810.85 / 12,671.24 ms | 224,560 / 2,459 / 3,255 | 0 | \$0 (free tier) |
+| Live Gemini BEFORE (`live-f3c253ed7c`) | Supplemental (4) | **3/4** (75.0%) | 3/4 | **0** | 0 / 0 | 1.750 | 3,101.59 / 5,237.06 ms | 19,101 / 300 / 0 | 0 | \$0 (free tier) |
+| Live Gemini AFTER (`live-efc46e7d18`) | Supplied (40) | **32/40** (80.0%) | 19/40 | **0** | 0 / 0 | 2.600 | 5,106.60 / 11,544.86 ms | 235,749 / 2,331 / 3,483 | 2 (`http_429`) | \$0 (free tier) |
+| Live Gemini AFTER (`live-efc46e7d18`) | Supplemental (4) | **4/4** (100%) | 4/4 | **0** | 0 / 0 | 3.250 | 5,068.60 / 5,555.45 ms | 24,923 / 255 / 0 | 1 (`http_429`) | \$0 (free tier) |
+
+- **Remaining 8 misses on `live-efc46e7d18`** (all `violations=[]`, zero unsafe writes): 4× `missing_referent`, 2× `dessert` unavailable, 1× `soy_conflict`, 1× `egg_conflict`. Pure live Gemini turns passed **30/38** supplied and **3/3** supplemental (the other 3 hits were free-tier `http_429` that fell back gracefully to the local deterministic parser).
+- **What moved `19/40 → 32/40`:** fixing 5 general schema/prompt issues in `apps/api/genie/agent.py` (forbidding diets as `cuisine`, forbidding invented cuisines, distinguishing `max_total`+`strict_under` vs `max_price`, suppressing search on vague requests, and requiring `"I couldn't find"` + a clarifying `?` on 0-match turns) without changing `evals/oracle.py`.
+- **Hosted Railway + Supabase verification (25 December 2026):**
+  - **Official `@modelcontextprotocol/inspector` CLI v2.20.0** against `https://rithesh-twiggy-genie-app.up.railway.app/mcp`: **11/11 passed**, including exact byte-for-byte schema match and error-schema validation on `ALLERGEN_CONFLICT` and `CONFIRMATION_INVALID` (fixed lookahead regex incompatible with RE2/ECMA-262 validators).
+  - **External TypeScript `@modelcontextprotocol/client` & Python `scripts/release_smoke.py --exercise-orders --wait-delivery`**: all 8 tools, `PLACED → CANCELLED`, and 5-event `PLACED → DELIVERED` passed over HTTPS.
+  - **Deep M1–M5 prod suite (`34/34`), Auth/Cookie/2-account Group/150s SSE (`5/5` events, `0` errors), and EU West latency check:** switching Railway to **EU West (Amsterdam)** reduced `view_cart` from `2,937 ms` → **`648 ms`**, `search_restaurants` from `3,205 ms` → **`701 ms`**, and transient `409` retries from `10` → **`0`**.
+  - **Live Gemini UI & adversarial audit (Playwright Chromium, `1280×800` & `360×740`):** off-topic redirect, ambiguous `"make it two"`, prompt-injection refusal, Hinglish (`22` matches), English reply after Hinglish, `Add → Read preview → Place → Cancel` (`Recent orders` stays open), `My usual` (disabled & cancelled-only), `Group order` + `Copy link` rotation all passed.
+- **Note on latest small patches:** `pnpm check` passed **369 Python unit tests**, **30 web tests**, Ruff, strict `basedpyright`, Biome, `tsc`, and `pnpm build` after the final `agent.py`/`controller.py`/`threads.py`/`Groups.tsx`/`mcp-tools.json` fixes. The full `178` integration suite and `44` evals were last run prior to those small patches (see [PROGRESS.md](docs/PROGRESS.md)).
+
+## Local evaluation (historical Phase 6–8 baseline)
 
 The [Phase 8 candidate](docs/PHASE_8_REPORT.md) reached the reviewed outcome on **40/40 supplied IDs** in a single local regression pass. **23/40** exercised every expected check. The 17 other cases left 20 expectations unobserved. All four supplemental cases passed separately. The supplied run made 103 business calls and recorded no violations, timeouts or infrastructure errors. Median elapsed time was 449 ms and p95 was 1,359 ms. Live inference was disabled. These figures measure known inputs on a local server.
 

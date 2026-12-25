@@ -47,6 +47,11 @@ def test_scripted_language_and_outage():
 
     assert asyncio.run(query("show rice", ok)) == "search"
     assert asyncio.run(query("show rice", timeout)) == "unavailable"
+    result = asyncio.run(
+        interpret("add dosa under 300", Google("fixture", "model", httpx.MockTransport(timeout)))
+    )
+    assert result.action == "unavailable"
+    assert result.filters == {"query": "dosa", "max_total": 300, "strict_under": True}
     assert asyncio.run(query("yes", timeout)) == "approve"
     assert asyncio.run(query("yes but add a drink", ok)) == "clarify"
 
@@ -72,6 +77,8 @@ def test_scoped_constraints_and_references():
     )
     assert asyncio.run(interpret("order something from")).action == "clarify"
     assert asyncio.run(interpret("make it two and remove D0001")).action == "clarify"
+    who = asyncio.run(interpret("who are you?"))
+    assert who.action == "social" and who.target == "about"
 
 
 @pytest.mark.parametrize(
@@ -117,3 +124,144 @@ def test_vague_and_contradictory_requests():
     assert asyncio.run(interpret("order something nice")).action == "clarify"
     assert asyncio.run(interpret("order 11")).action == "clarify"
     assert asyncio.run(interpret("show rice for lunch")).meal == "lunch"
+
+
+def test_help_is_local():
+    for message in ("what?", "Hello!", "help", "What can you do?"):
+        assert asyncio.run(interpret(message)).action == "help"
+
+
+def test_outage_lists_matches_without_writes():
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from apps.api.genie.controller import Controller, Turn
+
+    tools = AsyncMock()
+    tools.call.side_effect = [
+        {"ok": True, "cart": {"version": 0}},
+        {
+            "ok": True,
+            "restaurants": [
+                {
+                    "name": "Kitchen",
+                    "restaurant_id": "R0001",
+                    "matches": [{"name": "dosa", "dish_id": "D0001"}],
+                }
+            ],
+        },
+    ]
+    provider = AsyncMock()
+    provider.suggest.side_effect = httpx.ReadTimeout("offline")
+    turn = Turn(turn_id=uuid4(), revision=0, cart_version=0, text="add dosa")
+    controller = Controller(tools, {}, turn, AsyncMock(), provider)
+    assert "local menu" in asyncio.run(controller.run())
+    assert [call.args[0] for call in tools.call.await_args_list] == [
+        "view_cart",
+        "search_restaurants",
+    ]
+    assert controller.s["options"][0]["dish_id"] == "D0001"
+
+
+@pytest.mark.parametrize(
+    "text,query",
+    [
+        ("anything to eat at the range of 400-700 rs?", None),
+        ("show me something between ₹400 and ₹700", None),
+        ("dosa 400 to 700 rupees", "dosa"),
+        ("Kuch dosa me hai kya 400-700rs ke ander?", "dosa"),
+        ("kuch dosa mein hai kya 400–700 rs ke andar?", "dosa"),
+        ("show dosa from Rs. 400 to Rs. 700", "dosa"),
+        ("400-700", None),
+    ],
+)
+def test_budget_bands(text: str, query: str | None):
+    i = asyncio.run(interpret(text))
+    assert i.action == "search"
+    assert i.minimum_paise == 40000 and i.filters["max_total"] == 700
+    assert i.filters.get("query") == query
+    assert not i.filters.get("strict_under")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "700-400 rs",
+        "-400-700",
+        "400-700 minutes",
+        "400-700 under 300",
+        "400-700 and add dosa",
+        "yes 400-700",
+        "400-700 or 800-900",
+        "₹400.555-700",
+        "400-700 and cancel",
+        "400-700 without mystery",
+    ],
+)
+def test_ambiguous_bands_do_not_search_or_write(text: str):
+    assert asyncio.run(interpret(text)).action == "clarify"
+
+
+@pytest.mark.parametrize("size", ["large", "combo", "special", "regular"])
+def test_spoken_variant(size: str):
+    for query in [f"egg biryani {size}", f"egg biryani ({size})", f"{size} egg biryani"]:
+        result = asyncio.run(interpret("add " + query))
+        assert result.action == "named"
+        assert result.filters["query"] == f"egg biryani ({size})"
+    assert asyncio.run(interpret(f"add egg biryani {size}?")).action == "clarify"
+
+
+@pytest.mark.parametrize(
+    "prefix", ["under ", "below ₹", "less than Rs. ", "I mean under ", "i mean, under ₹"]
+)
+@pytest.mark.parametrize("suffix", ["", "?", " rs?", " rupees", "rs"])
+def test_conversational_caps(prefix: str, suffix: str):
+    for amount in ("1", "99.99", "700", "1,000", "2000.01"):
+        i = asyncio.run(interpret(f"{prefix}{amount}{suffix}"))
+        assert i.action == "search"
+        assert i.filters == {"max_total": float(amount.replace(",", "")), "strict_under": True}
+
+
+def test_ranges_work_with_restrictions():
+    i = asyncio.run(interpret("show mild dosa between 400 and 500 without peanuts"))
+    assert i.filters == {
+        "query": "dosa",
+        "max_total": 500,
+        "max_spice_level": 2,
+        "exclude_allergens": ["peanut"],
+    }
+    assert i.minimum_paise == 40000
+    for prompt in ["order anything 400-500", "add dosa 400-500", "show chicken 400-500"]:
+        assert asyncio.run(interpret(prompt)).action == "search"
+
+
+def test_range_matrix():
+    async def verify():
+        for dish in ("dosa", "egg biryani", "rice", "idli", "paneer"):
+            for lead in ("show me ", "find ", "show ", ""):
+                for a, b in (
+                    (1, 99),
+                    (100, 500),
+                    (400, 700),
+                    (500, 500),
+                    (300, 1000),
+                    (1.25, 400.75),
+                ):
+                    for form in (
+                        "{}-{}",
+                        "₹{}–₹{}",
+                        "between {} and {}",
+                        "{} to {}",
+                        "from {} to {}",
+                        "{}-{}rs ke andar",
+                        "{}-{}rs ke ander",
+                        "{} - {} rs",
+                        "Rs. {} to Rs. {}",
+                        "{}—{} rupees",
+                    ):
+                        prompt = lead + dish + " " + form.format(a, b) + "?"
+                        i = await interpret(prompt)
+                        assert i.action == "search" and i.minimum_paise == int(a * 100), prompt
+                        assert i.filters == {"query": dish, "max_total": b}, prompt
+
+    asyncio.run(verify())

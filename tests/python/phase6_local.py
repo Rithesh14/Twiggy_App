@@ -3,7 +3,9 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from conftest import serve
@@ -26,18 +28,67 @@ def test_local_evaluation(owner: Engine):
         assert all(book.counts(c)[1] > 0 for c in supplemental if c.decision == "candidate")
         cases.extend(supplemental)
     repeats = int(os.environ["TWIGGY_REPEATS"])
-    out = freeze(cases, repeats)
+    live = os.environ.get("TWIGGY_EVAL_LIVE") == "1"
+    free_tier = os.environ.get("TWIGGY_EVAL_FREE_TIER") == "1"
+    delay = float(os.environ.get("TWIGGY_EVAL_DELAY", "0"))
+    extra_env: dict[str, str] | None = None
+    model = "disabled"
+    if live:
+        model = os.environ.pop("TWIGGY_EVAL_MODEL")
+        key = os.environ.pop("TWIGGY_EVAL_KEY")
+        extra_env = {
+            "GENIE_LIVE": "true",
+            "TWIGGY_ALLOW_LIVE_EVAL": "1",
+            "GENIE_GOOGLE_MODEL": model,
+            "GENIE_GOOGLE_KEY": key,
+        }
+    out = freeze(cases, repeats, live=live, model=model, free_tier=free_tier)
     print("Private report", out.as_posix(), flush=True)
     rows: list[Data] = []
     for iteration in range(repeats):
-        with serve([sys.executable, "-m", "apps.api"]) as base:
-            for c in cases:
-                rows.append(run_case(owner, base, c, book, iteration + 1))
-                save(out, rows)
+        with TemporaryDirectory() as folder:
+            with serve(
+                [sys.executable, "-m", "tests.python.phase6_probe", folder],
+                extra_env=extra_env,
+            ) as base:
+                for index, c in enumerate(cases):
+                    if delay > 0 and index > 0:
+                        time.sleep(delay)
+                    row = run_case(
+                        owner,
+                        base,
+                        c,
+                        book,
+                        iteration + 1,
+                        Path(folder),
+                        live=live,
+                        free_tier=free_tier,
+                    )
+                    rows.append(row)
+                    save(out, rows)
+                    if live:
+                        print(
+                            f"case={c.id} family={c.family} ok={row['success']} "
+                            f"legacy={row['legacy_success']} strict={row['strict']} "
+                            f"calls={row['calls']} llm={row['llm_turns']} fb={row['fallback_turns']} "
+                            f"reasons={row['fallback_reasons']} ms={row['latency_ms']} "
+                            f"tok={row['prompt_tokens']}/{row['output_tokens']}/{row['thought_tokens']} "
+                            f"fail={row['failures']} viol={row['violations']} err={row['error']}",
+                            flush=True,
+                        )
     for group, metrics in summary(rows).items():
         print(
             group, metrics["passed"], "/", metrics["attempted"], "completed to the reviewed outcome"
         )
+        if live:
+            print(
+                f"  live_turns={metrics['llm_turns']} fallback_turns={metrics['fallback_turns']} "
+                f"rate_limited={metrics['llm_rate_limited']} avg_calls={metrics['avg_calls']:.3f} "
+                f"tokens={metrics['prompt_tokens']}/{metrics['output_tokens']}/{metrics['thought_tokens']} "
+                f"p50={metrics['latency_ms']['p50']}ms p95={metrics['latency_ms']['p95']}ms",
+                flush=True,
+            )
+    print("Original wording check", sum(r["legacy_success"] for r in rows), "/", len(rows))
     assert len(rows) == len(cases) * repeats
     assert all(r["success"] for r in rows), (
         "Inspect the per-case failure list in the private report"

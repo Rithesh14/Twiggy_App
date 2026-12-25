@@ -3,18 +3,43 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type Listener = {
   processLocally?: boolean;
   lang: string;
+  continuous?: boolean;
+  interimResults?: boolean;
+  maxAlternatives?: number;
   onresult: (event: {
-    results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+    resultIndex?: number;
+    results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }>;
   }) => void;
   onerror: (event: { error: string }) => void;
   onend: () => void;
   start: () => void;
+  stop?: () => void;
   abort: () => void;
 };
 type Engine = new () => Listener;
-const unavailable = "On-device voice is unavailable. Type your message instead.";
 
+function recognition(): Engine | undefined {
+  const w = window as Window & { SpeechRecognition?: Engine; webkitSpeechRecognition?: Engine };
+  const engine = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return typeof engine === "function" && typeof engine.prototype?.start === "function"
+    ? engine
+    : undefined;
+}
+
+function recognitionLang(language: string) {
+  // Web Speech API has no separate Hinglish BCP-47 tag; en-IN handles Indian English + code-switching.
+  return language === "hinglish" ? "en-IN" : language;
+}
+
+function composeText(finalText: string, interimText: string) {
+  return [finalText.trim(), interimText.trim()].filter(Boolean).join(" ");
+}
+
+const unavailable = "Voice input isn’t supported in this browser. Try Chrome or Edge, or type.";
 const denied = "Microphone access denied. You can still type.";
+const MAX_CAPTURE_MS = 20000;
+const STOP_GRACE_MS = 450;
+
 function voiceError(code: string) {
   switch (code) {
     case "NotAllowedError":
@@ -22,49 +47,117 @@ function voiceError(code: string) {
     case "service-not-allowed":
       return denied;
     case "language-not-supported":
-      return "No local language pack. Choose another speech language or type.";
+      return "This language isn’t supported by your browser’s speech service. Choose another or type.";
     case "audio-capture":
     case "NotFoundError":
       return "Microphone unavailable. Check your input device or type.";
     case "no-speech":
       return "No speech detected. Try again or type.";
+    case "network":
+      return "Speech service unreachable. Check your connection or type.";
+    case "aborted":
+      return "Listening cancelled.";
     default:
-      return unavailable;
+      return "Voice input is unavailable. Type your message instead.";
   }
 }
 
-export function Voice({
+export type VoiceController = ReturnType<typeof useVoice>;
+
+export function useVoice({
+  revision,
   disabled,
+  hasDraft,
   review,
   onDraft,
   language,
   onLanguage,
 }: {
+  revision: number;
   language: string;
   onLanguage: (language: string) => void;
   disabled: boolean;
+  hasDraft: boolean;
   review: string;
   onDraft: (s: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [hasEngine] = useState(() => !!recognition());
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
+  const [liveFinal, setLiveFinal] = useState("");
+  const [liveInterim, setLiveInterim] = useState("");
   const [speaking, setSpeaking] = useState(false);
   const current = useRef<Listener | null>(null);
   const playback = useRef<SpeechSynthesisUtterance | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  const finalRef = useRef("");
+  const interimRef = useRef("");
+  const stopRequestedRef = useRef(false);
 
-  const cancelInput = useCallback(() => {
+  const resetLive = useCallback(() => {
+    finalRef.current = "";
+    interimRef.current = "";
+    stopRequestedRef.current = false;
+    setLiveFinal("");
+    setLiveInterim("");
+  }, []);
+
+  const commit = useCallback(
+    (text: string) => {
+      const cleaned = text.trim();
+      if (!cleaned) return setNotice("No speech detected. Try again or type.");
+      if (cleaned.length > 500) return setNotice("Try a shorter message or type instead.");
+      onDraft(cleaned);
+      setNotice("Check the draft before sending.");
+    },
+    [onDraft],
+  );
+
+  const cancel = useCallback(() => {
     const listener = current.current;
     current.current = null;
     clearTimeout(timer.current);
+    resetLive();
     try {
       listener?.abort();
     } catch {
       setNotice("Check your microphone controls before retrying.");
     }
     setListening(false);
-  }, []);
+  }, [resetLive]);
+
+  const stop = useCallback(() => {
+    const r = current.current;
+    if (!r) return;
+    clearTimeout(timer.current);
+    const finishWithCaptured = () => {
+      if (current.current !== r) return;
+      const captured = composeText(finalRef.current, interimRef.current);
+      current.current = null;
+      clearTimeout(timer.current);
+      resetLive();
+      setListening(false);
+      try {
+        r.abort();
+      } catch {
+        // Already stopped.
+      }
+      commit(captured);
+    };
+    try {
+      if (typeof r.stop === "function") {
+        stopRequestedRef.current = true;
+        // Wait briefly for the browser's final onresult/onend; if it hangs, commit captured words.
+        timer.current = window.setTimeout(finishWithCaptured, STOP_GRACE_MS);
+        r.stop();
+        return;
+      }
+    } catch {
+      // Fall through to commit captured words and abort.
+    }
+    finishWithCaptured();
+  }, [commit, resetLive]);
+
   const mute = useCallback(() => {
     if (playback.current) {
       playback.current = null;
@@ -76,85 +169,140 @@ export function Voice({
       setSpeaking(false);
     }
   }, []);
-  // Discard late callbacks when the conversation or displayed review changes.
+
+  // Separate effects so an expiring review card never aborts an active microphone stream.
   useEffect(() => {
-    if (disabled) cancelInput();
+    if (disabled || hasDraft) cancel();
+  }, [disabled, hasDraft, cancel]);
+
+  useEffect(() => {
     if (!review) mute();
+  }, [review, mute]);
+
+  useEffect(() => {
     function stopOnHide() {
       if (document.hidden) {
-        cancelInput();
+        cancel();
         mute();
       }
     }
     document.addEventListener("visibilitychange", stopOnHide);
     return () => {
       document.removeEventListener("visibilitychange", stopOnHide);
-      cancelInput();
+      cancel();
       mute();
     };
-  }, [disabled, review, cancelInput, mute]);
+  }, [cancel, mute]);
 
-  function listen() {
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (revision !== lastRevision.current) {
+      lastRevision.current = revision;
+      cancel();
+      mute();
+      setNotice("");
+    }
+  }, [revision, cancel, mute]);
+
+  function start() {
+    if (current.current || disabled || hasDraft) return;
     mute();
     setNotice("");
-    const w = window as Window & { SpeechRecognition?: Engine; webkitSpeechRecognition?: Engine };
-    const Engine = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    resetLive();
+    const Engine = recognition();
     if (!Engine) return setNotice(unavailable);
     try {
       const r = new Engine();
-      if (!("processLocally" in r)) return setNotice(unavailable);
-      r.processLocally = true;
-      if (!r.processLocally) return setNotice(unavailable);
-      r.lang = language;
+      if ("processLocally" in r) r.processLocally = false;
+      r.lang = recognitionLang(language);
+      r.continuous = true;
+      r.interimResults = true;
+      r.maxAlternatives = 1;
       current.current = r;
-      // Results are cumulative. A later segment can qualify an earlier "yes".
-      let transcript = "";
+      // Track finalized segments by index so cumulative updates never duplicate text or drop
+      // finalized words when a trailing segment stays non-final.
+      const finals = new Map<number, string>();
       r.onresult = (e) => {
         if (current.current !== r) return;
-        const results = Array.from(e.results);
-        transcript = results.every((part) => part.isFinal && part[0]?.transcript?.trim())
-          ? results.map((part) => part[0].transcript.trim()).join(" ")
-          : "";
+        let interim = "";
+        for (let i = 0; i < e.results.length; i++) {
+          const part = e.results[i];
+          const text = part?.[0]?.transcript?.trim() ?? "";
+          if (!part || !text) continue;
+          if (part.isFinal) {
+            finals.set(i, text);
+          } else {
+            interim = interim ? `${interim} ${text}` : text;
+          }
+        }
+        const finalText = [...finals.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([, t]) => t)
+          .join(" ");
+        finalRef.current = finalText;
+        interimRef.current = interim;
+        setLiveFinal(finalText);
+        setLiveInterim(interim);
       };
       r.onerror = (e) => {
         if (current.current !== r) return;
-        cancelInput();
+        if (stopRequestedRef.current && e.error === "aborted") {
+          const captured = composeText(finalRef.current, interimRef.current);
+          current.current = null;
+          clearTimeout(timer.current);
+          resetLive();
+          setListening(false);
+          if (captured) return commit(captured);
+          return setNotice(voiceError(e.error));
+        }
+        cancel();
         setNotice(voiceError(e.error));
       };
       r.onend = () => {
         if (current.current !== r) return;
+        const captured = stopRequestedRef.current
+          ? composeText(finalRef.current, interimRef.current)
+          : finalRef.current;
         current.current = null;
         clearTimeout(timer.current);
+        resetLive();
         setListening(false);
-        if (!transcript) return setNotice("No complete speech detected. Try again or type.");
-        if (transcript.length > 500) return setNotice("Try a shorter message or type instead.");
-        onDraft(transcript);
-        setNotice("Check the draft before sending.");
+        commit(captured);
       };
       setListening(true);
       timer.current = window.setTimeout(() => {
-        cancelInput();
-        setNotice("Listening timed out. Try again or type.");
-      }, 10000);
+        if (current.current !== r) return;
+        stop();
+      }, MAX_CAPTURE_MS);
       r.start();
     } catch (e) {
-      cancelInput();
+      cancel();
       setNotice(voiceError(e instanceof Error ? e.name : ""));
     }
   }
+
   function speak() {
-    cancelInput();
+    cancel();
     setNotice("");
     try {
+      const targetLang = recognitionLang(language);
+      const baseLang = targetLang.split("-")[0]?.toLowerCase();
       const synth = window.speechSynthesis;
       const voices =
-        synth?.getVoices().filter((v) => v.localService && /^en(?:[-_]|$)/i.test(v.lang)) ?? [];
+        synth
+          ?.getVoices()
+          .filter((v) => v.localService && v.lang.split(/[-_]/)[0]?.toLowerCase() === baseLang) ??
+        [];
       const voice =
-        voices.find((v) => v.lang === language) ??
+        voices.find((v) => v.lang === targetLang) ??
         voices.find((v) => v.lang === "en-IN") ??
         voices[0];
       if (!voice || typeof SpeechSynthesisUtterance === "undefined")
-        return setNotice("No local English voice. Read the review above.");
+        return setNotice(
+          language === "hi-IN"
+            ? "No local Hindi voice. Read the review above."
+            : "No local English voice. Read the review above.",
+        );
       const utterance = new SpeechSynthesisUtterance(review);
       utterance.voice = voice;
       utterance.lang = voice.lang;
@@ -175,56 +323,128 @@ export function Voice({
       setNotice("Playback unavailable.");
     }
   }
-  return (
-    <div className="voice choices">
-      <button
-        type="button"
-        className="link"
-        aria-expanded={open}
-        onClick={() => {
-          cancelInput();
-          mute();
-          setNotice("");
-          setOpen(!open);
-        }}
-      >
-        Voice input
-      </button>
-      {open && (
-        <>
-          <select
-            aria-label="Speech language"
-            value={language}
-            disabled={listening || speaking}
-            onChange={(e) => {
-              onLanguage(e.target.value);
-              setNotice("");
-            }}
-          >
-            <option value="en-IN">English (India)</option>
-            <option value="hi-IN">हिन्दी (भारत)</option>
-            <option value="en-US">English (US)</option>
-            <option value="en-GB">English (UK)</option>
-          </select>
-          <button
-            className="chip"
-            type="button"
-            disabled={disabled}
-            onClick={listening ? cancelInput : listen}
-          >
-            {listening ? "Stop listening" : "Start listening"}
-          </button>
-          {review && (
-            <button type="button" className="link" onClick={speaking ? mute : speak}>
-              {speaking ? "Mute" : "Read preview"}
-            </button>
+
+  return {
+    hasEngine,
+    disabled: disabled || hasDraft,
+    language,
+    setLanguage: (next: string) => {
+      cancel();
+      mute();
+      setNotice("");
+      onLanguage(next);
+    },
+    notice,
+    listening,
+    liveFinal,
+    liveInterim,
+    speaking,
+    review,
+    toggle: () => (listening ? stop() : start()),
+    cancel,
+    toggleSpeak: () => (speaking ? mute() : speak()),
+  };
+}
+
+export function VoiceStatus({ voice }: { voice: VoiceController }) {
+  if (voice.listening) {
+    const hasWords = !!(voice.liveFinal || voice.liveInterim);
+    return (
+      <div className="voice-live">
+        <span className="voice-dot" aria-hidden="true" />
+        <p className="voice-stream">
+          {hasWords ? (
+            <>
+              <span>{voice.liveFinal}</span>
+              {voice.liveFinal && voice.liveInterim ? " " : ""}
+              {voice.liveInterim && <span className="voice-interim">{voice.liveInterim}</span>}
+              <span className="voice-caret" aria-hidden="true" />
+            </>
+          ) : (
+            <span className="voice-interim">Listening…</span>
           )}
-          <small aria-live="polite">
-            {listening
-              ? "Listening on device…"
-              : notice || "On device only · 10 seconds · Edit before sending"}
-          </small>
-        </>
+        </p>
+        <button type="button" className="link voice-cancel" onClick={voice.cancel}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
+  if (!voice.notice) return null;
+  return (
+    <div className="voice-notice">
+      <small aria-live="polite">{voice.notice}</small>
+    </div>
+  );
+}
+
+export function VoiceButton({ voice }: { voice: VoiceController }) {
+  const label = voice.listening ? "Stop listening" : "Start voice input";
+  return (
+    <button
+      type="button"
+      className={voice.listening ? "mic-btn is-listening" : "mic-btn"}
+      aria-label={label}
+      aria-pressed={voice.listening}
+      title={label}
+      disabled={!voice.listening && (voice.disabled || !voice.hasEngine)}
+      onClick={voice.toggle}
+    >
+      {voice.listening ? (
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="6" y="6" width="12" height="12" rx="3" />
+        </svg>
+      ) : (
+        <svg
+          aria-hidden="true"
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        >
+          <rect x="9" y="2" width="6" height="13" rx="3" />
+          <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+export function VoiceMeta({ voice }: { voice: VoiceController }) {
+  const hint = voice.listening
+    ? "Tap mic to finish"
+    : !voice.hasEngine
+      ? unavailable
+      : voice.disabled
+        ? "Clear your draft to dictate"
+        : voice.language === "hinglish"
+          ? "Browser speech (Indian English) · Audio goes to browser vendor"
+          : "Browser speech · Audio goes to browser vendor · Edit before sending";
+  return (
+    <div className="voice-meta">
+      <select
+        aria-label="Speech language"
+        value={voice.language}
+        disabled={voice.listening || voice.speaking}
+        onChange={(e) => voice.setLanguage(e.target.value)}
+      >
+        <option value="en-IN">English (India)</option>
+        <option value="hinglish">Hinglish</option>
+        <option value="hi-IN">हिन्दी (भारत)</option>
+        <option value="en-US">English (US)</option>
+        <option value="en-GB">English (UK)</option>
+      </select>
+      <span className="voice-sep" aria-hidden="true">
+        ·
+      </span>
+      <small aria-live="polite">{hint}</small>
+      {voice.review && (
+        <button type="button" className="link voice-read" onClick={voice.toggleSpeak}>
+          {voice.speaking ? "Mute" : "Read preview"}
+        </button>
       )}
     </div>
   );

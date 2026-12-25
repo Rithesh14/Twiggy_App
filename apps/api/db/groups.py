@@ -2,7 +2,7 @@
 profiles in UUID order. Only the owner can obtain a review or an order receipt.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from secrets import token_urlsafe
 from typing import Literal, Self
 from uuid import UUID, uuid4
@@ -12,12 +12,12 @@ from sqlalchemy import Connection, Engine, func, insert, select, text, update
 
 from ..commerce.cart import Snapshot, review
 from ..commerce.catalogue import browse
-from ..commerce.policy import limits, open_at
+from ..commerce.policy import inr, limits, open_at
 from ..commerce.wire import Data, Denial
 from ..contracts import DIETS
 from .commerce import receipt, replay
-from .identity import bind_actor, digest, lock_memberships
-from .schema import dishes, orders, profiles, quotes, restaurants, shared
+from .identity import bind_actor, delivery_profile, digest, lock_memberships
+from .schema import dishes, orders, profiles, quotes, restaurants, shared, users
 
 
 class Action(BaseModel):
@@ -92,7 +92,7 @@ def snapshot(db: Connection, actor: UUID, g: Data, minute: int) -> Snapshot:
             raise Denial("PROFILE_REQUIRED")
         people[uid] = dict(p)
     bind_actor(db, actor)
-    host = people[str(g["user_id"])].copy()
+    host = delivery_profile(db, people[str(g["user_id"])].copy())
     host["member_versions"] = [p["updated_at"].isoformat() for p in people.values()]
     host["diet"] = next(d for d in DIETS if any(p["diet"] == d for p in people.values()))
     host["allergens"] = sorted({a for p in people.values() for a in p["allergens"]})
@@ -105,7 +105,9 @@ def snapshot(db: Connection, actor: UUID, g: Data, minute: int) -> Snapshot:
                 raise Denial("ITEM_UNAVAILABLE")
             amounts[dish] = amounts.get(dish, 0) + n
             subtotal += items[dish]["price_paise"] * n
-        if subtotal > min(m["limit"], people[uid]["budget_paise"]):
+        member_budget = people[uid]["budget_paise"]
+        member_cap = m["limit"] if member_budget is None else min(m["limit"], member_budget)
+        if subtotal > member_cap:
             blocked = True
     lines = [
         dict(dish_id=k, quantity=v, min_spice=0, max_spice=5) for k, v in sorted(amounts.items())
@@ -223,7 +225,8 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 members={uid: member(a.limit)},
                 restaurant_id=a.restaurant_id,
                 invite_hash=digest(code),
-                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+                expires_at=db.execute(select(func.clock_timestamp())).scalar_one()
+                + timedelta(minutes=15),
                 revision=0,
                 rules={},
                 closed=False,
@@ -251,8 +254,12 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 raise Denial("NOT_FOUND")
             g = dict(row)
             if op == "join":
-                if not a.limit or not a.consent or len(g["members"]) >= 8 or uid in g["members"]:
+                if not a.limit or not a.consent:
                     raise Denial("INVALID_REQUEST")
+                if uid in g["members"]:
+                    raise Denial("ALREADY_MEMBER")
+                if len(g["members"]) >= 8:
+                    raise Denial("GROUP_FULL")
                 g["members"][uid] = member(a.limit)
         else:
             found = access(db, actor, a.cart_id) if a.cart_id else None
@@ -284,11 +291,13 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                     raise Denial("NOT_FOUND")
                 del g["members"][target]
                 g["invite_hash"] = None
-                g["expires_at"] = datetime.now(UTC)
+                g["expires_at"] = db.execute(select(func.clock_timestamp())).scalar_one()
             elif op == "invite":
                 code = token_urlsafe(32)
                 g.update(
-                    invite_hash=digest(code), expires_at=datetime.now(UTC) + timedelta(minutes=15)
+                    invite_hash=digest(code),
+                    expires_at=db.execute(select(func.clock_timestamp())).scalar_one()
+                    + timedelta(minutes=15),
                 )
         s = snapshot(db, actor, g, minute)
         restaurant = s.restaurants[g["restaurant_id"]]
@@ -299,14 +308,19 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 raise Denial("RESTAURANT_CLOSED")
         if op == "inspect":
             rules = limits(s.profile, s.cart, {})
+            already = uid in g["members"]
             return {
                 "restaurant": restaurant["name"],
                 "diet": rules.diet,
                 "excluded": rules.excluded,
                 "count": len(g["members"]),
+                "already_member": already,
+                "city_mismatch": s.profile["city"] != restaurant["city"],
+                "is_open": open_at(restaurant, minute),
+                **({"cart_id": str(g["cart_id"])} if already else {}),
             }
-        if op == "join" and s.lines and display(s)["blockers"]:
-            raise Denial("DIET_CONFLICT")
+        if op == "join" and s.lines and (blockers := display(s)["blockers"]):
+            raise Denial(blockers[0])
         if op == "leave":
             # The departing member cannot write a row that excludes them under RLS.
             bind_actor(db, g["user_id"])
@@ -331,12 +345,31 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 is not None
             )
         mine = g["members"][uid]
+        is_owner = g["user_id"] == actor
+        target_uids = sorted(g["members"]) if is_owner else [uid]
+        names: dict[str, str] = {}
+        for mid in target_uids:
+            bind_actor(db, UUID(mid))
+            urow = (
+                db.execute(
+                    select(users.c.first_name, users.c.last_name).where(users.c.id == UUID(mid))
+                )
+                .mappings()
+                .one_or_none()
+            )
+            names[mid] = (
+                " ".join(part for part in (urow["first_name"], urow["last_name"]) if part)
+                if urow
+                else ""
+            )
+        bind_actor(db, actor)
+        budget = db.scalar(select(profiles.c.budget_paise).where(profiles.c.user_id == actor))
+        effective_limit = mine["limit"] if budget is None else min(mine["limit"], budget)
+        remaining = effective_limit - sum(
+            s.item(k)["price_paise"] * n for k, n in mine["lines"].items()
+        )
         menu = []
         if s.profile["city"] == restaurant["city"]:
-            budget = db.scalar(select(profiles.c.budget_paise).where(profiles.c.user_id == actor))
-            remaining = min(mine["limit"], budget) - sum(
-                s.item(k)["price_paise"] * n for k, n in mine["lines"].items()
-            )
             menu = [
                 d
                 for d in browse(s, {"restaurant_id": g["restaurant_id"], "limit": 50})["dishes"]
@@ -345,15 +378,25 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
         return dict(
             cart_id=str(g["cart_id"]),
             restaurant=restaurant["name"],
-            owner=g["user_id"] == actor,
+            owner=is_owner,
             mine=mine["lines"],
             count=len(g["members"]),
             review_active=review_active,
             seat=mine["seat"],
+            member_name=names.get(uid, ""),
             limit=mine["limit"] // 100,
-            seats=[m["seat"] for m in g["members"].values()] if g["user_id"] == actor else [],
+            effective_limit=inr(effective_limit),
+            remaining=inr(max(0, remaining)),
+            profile_capped=budget is not None and budget < mine["limit"],
+            seats=[m["seat"] for m in g["members"].values()] if is_owner else [],
+            members=(
+                [{"seat": m["seat"], "name": names.get(mid, "")} for mid, m in g["members"].items()]
+                if is_owner
+                else []
+            ),
             cart=display(s),
             menu=menu,
+            city_mismatch=s.profile["city"] != restaurant["city"],
             invite=code,
             expires_at=g["expires_at"].isoformat(),
         )

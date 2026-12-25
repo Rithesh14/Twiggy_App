@@ -3,16 +3,17 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.skip(process.env.TWIGGY_ACCOUNT_E2E !== "1", "Needs local Auth");
 
-async function ready(page: Page) {
+async function ready(page: Page, first = "Asha", last = "Rao") {
   await page.goto("/");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("First name").fill(first);
+  await page.getByLabel("Last name").fill(last);
   await page.getByLabel("Email", { exact: true }).fill(`extra-${randomUUID()}@twiggy.example`);
-  await page.getByLabel("Password", { exact: true }).fill("Local chat password 2026");
+  await page.getByLabel("Password", { exact: true }).fill("Chats12@!");
   await page.getByRole("button", { name: "Create account", exact: true }).click();
   await page.getByLabel("Delivery address").fill("Private test address");
   await page.getByLabel("City").selectOption("Bengaluru");
-  await page.getByLabel("Latitude").fill("12.97");
-  await page.getByLabel("Longitude").fill("77.59");
+  await expect(page.getByLabel(/latitude|longitude/i)).toHaveCount(0);
   await page.getByLabel("Diet").selectOption("veg");
   await page.getByLabel("Default budget").fill("3000");
   await page.getByRole("button", { name: "Save profile" }).click();
@@ -21,12 +22,12 @@ async function ready(page: Page) {
 test("voice drafts stay editable, denied input is safe, memory is opt-in", async ({ page }) => {
   await page.addInitScript(() => {
     class Recognition {
-      processLocally = false;
+      processLocally = true;
       onresult?: (e: unknown) => void;
       onerror?: (e: unknown) => void;
       onend?: () => void;
       start() {
-        if (!this.processLocally) throw Error("Remote processing forbidden");
+        if (this.processLocally) throw Error("Should use immediate browser speech");
         if (sessionStorage.getItem("denied")) this.onerror?.({ error: "not-allowed" });
         else this.onresult?.({ results: [{ 0: { transcript: "yes" }, isFinal: true }] });
         this.onend?.();
@@ -56,17 +57,24 @@ test("voice drafts stay editable, denied input is safe, memory is opt-in", async
   page.on("request", (r) => {
     if (r.url().endsWith("/api/chat") && r.method() === "POST") posts++;
   });
-  await page.getByRole("button", { name: "Voice input" }).click();
-  await page.getByRole("button", { name: "Start listening" }).click();
+  await page.getByRole("button", { name: "Start voice input" }).click();
   await expect(page.getByLabel("Message Genie")).toHaveValue("yes");
   expect(posts).toBe(0);
   await page.getByLabel("Message Genie").fill("");
   await page.evaluate(() => sessionStorage.setItem("denied", "1"));
-  await page.getByRole("button", { name: "Start listening" }).click();
+  await page.getByRole("button", { name: "Start voice input" }).click();
   await expect(page.getByText(/Microphone access denied/)).toBeVisible();
   await expect(page.getByLabel("Message Genie")).toBeEnabled();
   await page.getByRole("button", { name: "My usual" }).click();
   await page.getByRole("button", { name: "Enable suggestions" }).click();
+  await page.route("**/api/memory", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 409, json: { error: "REFRESH_CHAT" } })
+      : route.continue(),
+  );
+  await page.getByRole("button", { name: "Clear history" }).click();
+  await expect(page.getByText(/Chat is updating/)).toBeVisible();
+  await page.unroute("**/api/memory");
   await page.getByRole("button", { name: "Clear history" }).click();
   await page.getByRole("button", { name: "Disable suggestions" }).click();
   await expect(page.getByRole("button", { name: "Enable suggestions" })).toBeVisible();
@@ -74,15 +82,14 @@ test("voice drafts stay editable, denied input is safe, memory is opt-in", async
   await page.evaluate(() =>
     Object.defineProperty(window, "SpeechRecognition", { value: class {} }),
   );
-  await page.getByRole("button", { name: "Start listening" }).click();
-  await expect(page.getByText(/On-device voice is unavailable/)).toBeVisible();
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await expect(page.getByText(/Voice input isn’t supported/)).toBeVisible();
   if (process.env.CATALOGUE_DIR) {
     const input = page.getByLabel("Message Genie");
     await input.fill("show Mysore Masala Dosa from Sweet Corner 85");
     await input.press("Enter");
     await page.getByRole("button", { name: /Add D2114/ }).click();
     await expect(page.getByRole("button", { name: "Yes, place order" })).toBeEnabled();
-    await page.getByRole("button", { name: "Voice input" }).click();
     await page.getByRole("button", { name: "Read preview" }).click();
     expect(await page.evaluate(() => sessionStorage.getItem("spoken"))).toMatch(
       /272 rupees.*\d+ minutes.*confirm/,
@@ -94,6 +101,14 @@ test("voice drafts stay editable, denied input is safe, memory is opt-in", async
     });
     await page.getByRole("button", { name: "Read preview" }).click();
     await expect(page.getByText(/No local English voice/)).toBeVisible();
+    await page.evaluate(() => {
+      window.speechSynthesis.getVoices = () => [
+        { localService: true, lang: "hi-IN" } as SpeechSynthesisVoice,
+      ];
+    });
+    await page.getByLabel("Speech language").selectOption("hi-IN");
+    await page.getByRole("button", { name: "Read preview" }).click();
+    expect(await page.evaluate(() => sessionStorage.getItem("spoken"))).toMatch(/272 रुपये.*मिनट/);
     expect(posts).toBe(2);
   }
 });
@@ -103,12 +118,12 @@ test("local language selection, partial speech and interruption keep the draft s
   await page.addInitScript(() => {
     class Recognition {
       lang = "";
-      processLocally = false;
+      processLocally = true;
       onresult?: (e: unknown) => void;
       onerror?: (e: unknown) => void;
       onend?: () => void;
       start() {
-        if (!this.processLocally) throw Error("no remote");
+        if (this.processLocally) throw Error("Should use immediate browser speech");
         sessionStorage.setItem("lang", this.lang);
         const mode = sessionStorage.getItem("mode");
         if (mode === "missing") this.onerror?.({ error: "language-not-supported" });
@@ -129,6 +144,13 @@ test("local language selection, partial speech and interruption keep the draft s
             { once: true },
           );
           return;
+        } else if (mode === "trailing") {
+          this.onresult?.({
+            results: [
+              { 0: { transcript: "show dosa" }, isFinal: true },
+              { 0: { transcript: "um" }, isFinal: false },
+            ],
+          });
         } else this.onresult?.({ results: [{ 0: { transcript: "दो इडली" }, isFinal: true }] });
         this.onend?.();
       }
@@ -142,19 +164,19 @@ test("local language selection, partial speech and interruption keep the draft s
   await page.setViewportSize({ width: 360, height: 760 });
   await ready(page);
   const input = page.getByLabel("Message Genie");
-  const start = page.getByRole("button", { name: "Start listening" });
-  await page.getByRole("button", { name: "Voice input" }).click();
+  const start = page.getByRole("button", { name: "Start voice input" });
   await page.getByLabel("Speech language").selectOption("hi-IN");
   await page.evaluate(() => sessionStorage.setItem("mode", "missing"));
   await start.click();
-  await expect(page.getByText(/language pack/i)).toBeVisible();
+  await expect(page.getByText(/isn’t supported by your browser/i)).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("mode", "throw"));
   await start.click();
   await expect(page.getByText(/Microphone access denied/)).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("mode", "partial"));
   await start.click();
+  await expect(page.getByText("yes")).toBeVisible();
   await expect(input).toHaveValue("");
-  await page.getByRole("button", { name: "Stop listening" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.evaluate(() => window.dispatchEvent(new Event("late")));
   await expect(input).toHaveValue("");
   expect(await page.evaluate(() => sessionStorage.getItem("aborted"))).toBe("1");
@@ -163,6 +185,10 @@ test("local language selection, partial speech and interruption keep the draft s
   await expect(start).toBeDisabled();
   await page.evaluate(() => window.dispatchEvent(new Event("late")));
   await expect(input).toHaveValue("keep this draft");
+  await input.fill("");
+  await page.evaluate(() => sessionStorage.setItem("mode", "trailing"));
+  await start.click();
+  await expect(input).toHaveValue("show dosa");
   await input.fill("");
   await page.evaluate(() => sessionStorage.setItem("mode", "multiple"));
   await start.click();
@@ -182,8 +208,8 @@ test("independent accounts share contributions and the owner reviews changes", a
   test.skip(!process.env.CATALOGUE_DIR, "Requires the private catalogue");
   test.setTimeout(65000);
   const guest = await browser.newPage();
-  await ready(page);
-  await ready(guest);
+  await ready(page, "Rithesh", "Owner");
+  await ready(guest, "Priya", "Sharma");
   await page.getByRole("button", { name: "Group order" }).click();
   const panel = page.getByRole("dialog", { name: "Group order" });
   await panel.getByLabel("Restaurant").selectOption("R085");
@@ -196,6 +222,9 @@ test("independent accounts share contributions and the owner reviews changes", a
   await join.getByRole("button", { name: "Add D2114" }).click();
   await expect(panel.getByText("Group total ₹272")).toBeVisible({ timeout: 9000 });
   await expect(panel.getByText(/2 of 8 members/)).toBeVisible();
+  await expect(panel.getByText(/Rithesh Owner/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Remove Priya Sharma" })).toBeVisible();
+  await expect(join.getByText(/Priya Sharma/)).toBeVisible();
   await expect(join.getByRole("button", { name: "Review group" })).toHaveCount(0);
   await expect(join).not.toContainText("Private test address");
   await panel.getByRole("button", { name: "Review group" }).click();
@@ -212,6 +241,15 @@ test("independent accounts share contributions and the owner reviews changes", a
   await panel.getByRole("button", { name: "Review group" }).click();
   const confirm = panel.getByRole("button", { name: "Confirm group order" });
   await expect(confirm).toBeVisible();
+  await page.route("**/api/groups", (route) =>
+    route.fulfill({ status: 503, json: { error: "SERVICE_UNAVAILABLE" } }),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("twiggy-groups")));
+  await expect(panel.getByText(/Group updates paused/)).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.unroute("**/api/groups");
+  await panel.getByRole("button", { name: "Retry" }).click();
+  await expect(confirm).toBeEnabled();
   const otherReview = await page.request.post("/api/orders/preview", {
     headers: { Origin: new URL(page.url()).origin },
     data: (await pending).postDataJSON(),
@@ -226,3 +264,158 @@ test("independent accounts share contributions and the owner reviews changes", a
   await expect(join.getByText(/Group total/)).toHaveCount(0);
   await guest.close();
 });
+
+test("single mic button streams Hinglish, Hindi and English and commits on hung stop", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class Engine {
+      lang = "";
+      processLocally = true;
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 0;
+      onresult?: (e: unknown) => void;
+      onend?: () => void;
+      start() {
+        sessionStorage.setItem(
+          "speechConfig",
+          JSON.stringify({
+            local: this.processLocally,
+            lang: this.lang,
+            continuous: this.continuous,
+            interimResults: this.interimResults,
+            maxAlternatives: this.maxAlternatives,
+          }),
+        );
+        const mode = sessionStorage.getItem("mode");
+        if (mode === "hung") {
+          // Simulates Chrome failing to fire onend after stop() — must still commit captured words.
+          this.onresult?.({
+            results: [{ 0: { transcript: "mujhe dosa chahiye" }, isFinal: false }],
+          });
+          return;
+        }
+        if (mode === "stream") {
+          this.onresult?.({ results: [{ 0: { transcript: "दो मसाला" }, isFinal: false }] });
+          window.addEventListener(
+            "finish-stream",
+            () => {
+              this.onresult?.({
+                results: [
+                  { 0: { transcript: "   " }, isFinal: true },
+                  { 0: { transcript: "दो मसाला डोसा" }, isFinal: true },
+                ],
+              });
+              this.onend?.();
+            },
+            { once: true },
+          );
+          return;
+        }
+        this.onresult?.({ results: [{ 0: { transcript: "yes" }, isFinal: false }] });
+        this.onend?.();
+      }
+      abort() {}
+      stop() {
+        if (sessionStorage.getItem("mode") === "stream") {
+          window.dispatchEvent(new Event("finish-stream"));
+        }
+      }
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Engine, configurable: true });
+  });
+  await ready(page);
+  let posts = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/chat") && r.method() === "POST") posts++;
+  });
+  const input = page.getByLabel("Message Genie");
+  const langSelect = page.getByLabel("Speech language");
+  const mic = page.getByRole("button", { name: "Start voice input" });
+
+  // No package-download gate for Hindi, Hinglish, or English.
+  await langSelect.selectOption("hi-IN");
+  await expect(page.getByText(/language pack/i)).toHaveCount(0);
+  await expect(page.getByText(/browser vendor/i)).toBeVisible();
+  await expect(mic).toBeEnabled();
+
+  // Automatic onend with unfinalized partial speech never fills the draft.
+  await page.evaluate(() => sessionStorage.setItem("mode", "partial"));
+  await mic.click();
+  await expect(input).toHaveValue("");
+
+  // Live streaming Hindi words appear immediately and commit on Stop.
+  await page.evaluate(() => sessionStorage.setItem("mode", "stream"));
+  await mic.click();
+  await expect(page.getByText("दो मसाला")).toBeVisible();
+  await expect(input).toHaveValue("");
+  await page.getByRole("button", { name: "Stop listening" }).click();
+  await expect(input).toHaveValue("दो मसाला डोसा");
+  expect(
+    JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}"),
+  ).toEqual({
+    local: false,
+    lang: "hi-IN",
+    continuous: true,
+    interimResults: true,
+    maxAlternatives: 1,
+  });
+
+  // Hinglish maps to en-IN and commits captured words even when Chrome hangs after stop().
+  await input.fill("");
+  await langSelect.selectOption("hinglish");
+  await page.evaluate(() => sessionStorage.setItem("mode", "hung"));
+  await mic.click();
+  await expect(page.getByText("mujhe dosa chahiye")).toBeVisible();
+  await page.getByRole("button", { name: "Stop listening" }).click();
+  await expect(input).toHaveValue("mujhe dosa chahiye");
+  expect(
+    JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}").lang,
+  ).toBe("en-IN");
+  expect(posts).toBe(0);
+});
+
+test("a rejected session returns to sign-in and removes the private chat", async ({ page }) => {
+  await ready(page);
+  await page.route("**/api/chat", (route) =>
+    route.fulfill({ status: 401, json: { error: "AUTHENTICATION_REQUIRED" } }),
+  );
+  await page.getByLabel("Message Genie").fill("show dosa");
+  await page.getByLabel("Message Genie").press("Enter");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("session expired");
+  await expect(page.getByLabel("Message Genie")).toHaveCount(0);
+});
+
+// This suite runs inside the disposable pytest shop fixture only.
+if (process.env.TWIGGY_THRESHOLD_FIXTURE === "1" && process.env.TWIGGY_RELEASE_E2E !== "1") {
+  for (const [id, amount, twice] of [
+    ["D9505", "₹2,000", false],
+    ["D9506", "₹2,000.01", true],
+  ] as const) {
+    test(`checkout approval boundary ${amount}`, async ({ page }) => {
+      await ready(page);
+      const input = page.getByLabel("Message Genie");
+      await input.fill("show test big");
+      await input.press("Enter");
+      await page.getByRole("button", { name: new RegExp(`Add ${id}`) }).click();
+      const region = page.getByRole("region", { name: "Order review" });
+      await expect(region.getByText(amount, { exact: true }).first()).toBeVisible();
+      const next = region.getByRole("button", { name: "Yes, continue" });
+      const place = region.getByRole("button", { name: "Yes, place order" });
+      if (twice) {
+        await expect(place).toHaveCount(0);
+        await next.click();
+        await expect(region).toContainText("Confirm once more");
+        await expect(page.locator(".order")).toHaveCount(0);
+      } else {
+        await expect(next).toHaveCount(0);
+      }
+      await place.click();
+      await expect(page.locator(".order")).toHaveCount(1);
+      await expect(page.locator(".order")).toContainText(amount);
+      await expect(region).toHaveCount(0);
+    });
+  }
+}

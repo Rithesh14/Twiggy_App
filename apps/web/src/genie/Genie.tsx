@@ -1,26 +1,93 @@
-import type { Profile } from "@twiggy/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { AccountProfile } from "../account/api.ts";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Platter } from "../Platter.tsx";
 import { Basket } from "./Basket.tsx";
-import { type Chat, type Trace, human, money, sendTurn, snapshot } from "./chat.ts";
+import { type Chat, type Trace, human, money, sendTurn, snapshot, timeline } from "./chat.ts";
 import "./genie.css";
 import { Extras } from "./Extras.tsx";
-import { Voice } from "./Voice.tsx";
+import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
+
+function Activity({
+  traces,
+  active = false,
+  past = false,
+}: {
+  traces: Trace[];
+  active?: boolean;
+  past?: boolean;
+}) {
+  if (!traces.length) return null;
+  return (
+    <details className={past ? "past-activity" : "trace"} open={active}>
+      <summary>
+        {active ? "Checking" : "View"} MCP activity · {traces.length}
+      </summary>
+      {traces.map((t) => (
+        <div key={t.call_id} className="spread">
+          <span>
+            {t.purpose}
+            <code>{t.name}</code>
+          </span>
+          <small>
+            {t.count === undefined ? t.status : `${t.count} ${t.count === 1 ? "match" : "matches"}`}{" "}
+            · {t.ms} ms
+          </small>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function modeBadge(chat: Chat | null) {
+  if (!chat) return null;
+  if (chat.search_mode === "local") {
+    return { label: "Local mode", tone: "mode-local" };
+  }
+  if (chat.reply_source === "gemini") {
+    return { label: "Gemini live", tone: "mode-live" };
+  }
+  if (chat.reply_source === "local" && chat.fallback_reason) {
+    const why =
+      chat.fallback_reason === "http_429"
+        ? "rate limit"
+        : chat.fallback_reason === "http_503"
+          ? "busy"
+          : chat.fallback_reason === "timeout_or_network"
+            ? "timeout"
+            : "offline";
+    return { label: `Local fallback · ${why}`, tone: "mode-fallback" };
+  }
+  return { label: "Gemini ready", tone: "mode-live" };
+}
 
 const examples = ["Show spicy veg food", "Find dishes under ₹300", "Show mild options"];
-export function Genie({ profile }: { profile: Profile }) {
+export function Genie({
+  profile,
+  editProfile,
+  profileNotice,
+}: {
+  profile: AccountProfile;
+  editProfile: () => void;
+  profileNotice: string;
+}) {
   const [chat, setChat] = useState<Chat | null>(null);
   const composer = useRef<HTMLInputElement>(null);
   const [speechLanguage, setSpeechLanguage] = useState("en-IN");
   const [draft, setDraft] = useState("");
   const [traces, setTraces] = useState<Trace[]>([]);
+  const [syncError, setSyncError] = useState(false);
   const [error, setError] = useState("");
   const [active, setActive] = useState(false);
   const [answer, setAnswer] = useState("");
   const [message, setMessage] = useState("");
+  // Keep typed messages in this tab only. Never persist them in browser storage.
+  const [previous, setPrevious] = useState<{ id: string; message: string }[]>([]);
+  const latest = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
   const draftRevision = useRef<number | undefined>(undefined);
   const [expired, setExpired] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(true);
   const busy = useRef(false);
   const sheet = useRef<HTMLDialogElement>(null);
   const dialogue = useRef<HTMLDivElement>(null);
@@ -53,11 +120,15 @@ export function Genie({ profile }: { profile: Profile }) {
         }
         if (next.revision < revision.current) return;
         if (next.revision !== revision.current) {
+          // A memory or lease update can leave the most recent actual turn intact.
+          const lastId = next.activity?.at(-1)?.[0]?.turn_id;
+          setPrevious((rows) => (lastId && rows.at(-1)?.id === lastId ? rows : []));
           setMessage("");
           setTraces([]);
           revision.current = next.revision;
         }
         if (draftRevision.current !== next.revision) setDraft("");
+        setSyncError(false);
         setChat(next);
         if (source) return;
         cursor = next.cursor ?? 0;
@@ -74,7 +145,7 @@ export function Genie({ profile }: { profile: Profile }) {
         });
         source.onmessage = (e) => {
           const id = Number(e.lastEventId);
-          if (id <= cursor) return;
+          if (!Number.isSafeInteger(id) || id <= cursor) return;
           cursor = id;
           // A single checkout can commit several changes in the same event batch.
           if (pending === undefined) {
@@ -86,8 +157,7 @@ export function Genie({ profile }: { profile: Profile }) {
         };
       } catch {
         if (!controller.signal.aborted && request === sequence) {
-          setError("Unable to refresh your basket. Reconnect before ordering.");
-          setChat(null);
+          setSyncError(true);
         }
       }
     }
@@ -120,18 +190,23 @@ export function Genie({ profile }: { profile: Profile }) {
 
   useEffect(() => {
     const panel = dialogue.current;
-    if (panel && (active || chat?.reply)) panel.scrollTop = panel.scrollHeight;
-  }, [active, chat?.reply]);
+    if (!panel) return;
+    if (error || active) panel.scrollTop = panel.scrollHeight;
+    else if (latest.current && chat?.reply) {
+      // Start at the answer, even if the result grid spans several screens.
+      panel.scrollTop +=
+        latest.current.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12;
+    }
+  }, [active, chat?.reply, error]);
 
   const send = async (text: string) => {
-    if (!chat || busy.current || !text.trim() || error) return;
+    if (!chat || busy.current || !text.trim() || error || syncError) return;
     busy.current = true;
     const abort = new AbortController();
     inflight.current = abort;
     sheet.current?.close();
     setActive(true);
     setMessage(text);
-    setDraft("");
     setAnswer("");
     setTraces([]);
     try {
@@ -140,13 +215,13 @@ export function Genie({ profile }: { profile: Profile }) {
         text.trim(),
         (event) => {
           if (event.type === "tool") {
-            setTraces((prev) => [
-              ...prev.filter((t) => t.status !== "pending" || t.name !== event.name),
-              event,
-            ]);
+            setTraces((prev) => [...prev.filter((t) => t.call_id !== event.call_id), event]);
           }
           if (event.type === "text") setAnswer((v) => v + event.text);
           if (event.type === "final") {
+            const id = timeline(event.state).current?.id;
+            if (id) setPrevious((rows) => [...rows.slice(-7), { id, message: text }]);
+            setDraft("");
             revision.current = event.state.revision;
             setChat(event.state);
           }
@@ -156,6 +231,7 @@ export function Genie({ profile }: { profile: Profile }) {
     } catch (e) {
       if (!abort.signal.aborted) setError(e instanceof Error ? e.message : "Refresh your basket.");
     } finally {
+      setMessage("");
       busy.current = false;
       setActive(false);
       sync.current();
@@ -164,32 +240,104 @@ export function Genie({ profile }: { profile: Profile }) {
 
   const refresh = useCallback(() => sync.current("reload"), []);
   const cart = chat?.cart;
-  const card = !active && !expired && !error && chat?.card;
-  const disabled = active || !!error;
+  const card = !active && !expired && !error && !syncError && chat?.card;
+  const disabled = active || !!error || syncError;
+  const { older, current } = timeline(chat);
+  const past = active && current ? [...older, current] : older;
+  const prompt = active ? message : previous.find((row) => row.id === current?.id)?.message;
+  const starters = (
+    <div className="choices">
+      {examples.map((t) => (
+        <button
+          type="button"
+          className="chip"
+          key={t}
+          disabled={!chat || disabled || !!draft.trim()}
+          onClick={() => send(t)}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  );
   const basket = cart && <Basket cart={cart} send={send} hasCard={!!card} disabled={disabled} />;
   const orders = (chat?.recent ?? []).flatMap((id) => chat?.orders?.[id] ?? []);
+  const badge = modeBadge(chat);
+  const voice = useVoice({
+    revision: chat?.revision ?? 0,
+    language: speechLanguage,
+    onLanguage: setSpeechLanguage,
+    disabled: !chat || disabled,
+    hasDraft: !!draft,
+    onDraft: (text) => {
+      draftRevision.current = chat?.revision;
+      setDraft(text);
+      composer.current?.focus();
+    },
+    review:
+      card && cart
+        ? speechLanguage === "hi-IN"
+          ? `${cart.items.map((item) => `${item.quantity} बार ${item.name}`).join(", ")}। कुल ${cart.total} रुपये। अनुमानित समय ${cart.eta_minutes} मिनट। क्या आप पुष्टि करते हैं?`
+          : `${cart.items.map((item) => `${item.quantity} times ${item.name}`).join(", ")}. Total ${cart.total} rupees. Estimated delivery ${cart.eta_minutes} minutes. Do you confirm?`
+        : "",
+  });
   return (
     <section className="genie" aria-label="Genie ordering">
-      <header className="prefs spread">
-        <div className="choices">
-          <span className="location">⌖ {profile.city}</span>
-          {chat?.search_mode === "local" && <small>Local search</small>}
-          {chat?.search_mode === "google" && (
+      <header className="prefs">
+        <div className="spread prefs-top">
+          <div className="choices prefs-tags">
+            <span className="location">{profile.city}</span>
+            <span className="pill">{cart?.effective_constraints.diet ?? profile.diet}</span>
+            {(cart?.effective_constraints.exclude_allergens ?? profile.allergens).map((label) => (
+              <span key={label} className="pill pill-excl">
+                No {human(label)}
+              </span>
+            ))}
+            {chat?.search_guards && (
+              <button
+                type="button"
+                className="chip chip-clear"
+                disabled={disabled || !!draft.trim()}
+                onClick={() => send("reset search")}
+              >
+                Clear chat filters ·{" "}
+                {[
+                  chat.search_guards.diet,
+                  ...(chat.search_guards.exclude_allergens ?? []).map((a) => `no ${human(a)}`),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </button>
+            )}
+          </div>
+          <div className="choices actions">
+            <Extras
+              disabled={!chat || disabled}
+              refresh={refresh}
+              search={() => send("my usual")}
+            />
+            <button className="link" type="button" onClick={editProfile}>
+              Edit profile
+            </button>
+          </div>
+        </div>
+        <div className="prefs-meta">
+          {profile.locationSource === "city_median" && (
             <small>
-              Google-assisted search · Search phrases may be sent to Google. Leave out personal
-              details.
+              {profile.adjusted
+                ? "Location outside the city area. Using a city-based ETA."
+                : "City-based ETA · Estimated from the city centre"}
             </small>
           )}
-          <span className="pill">{cart?.effective_constraints.diet ?? profile.diet}</span>
-          {(cart?.effective_constraints.exclude_allergens ?? profile.allergens).map((label) => (
-            <span key={label} className="pill">
-              No {human(label)}
-            </span>
-          ))}
-        </div>
-        <div className="choices actions">
-          <Extras disabled={!chat || disabled} refresh={refresh} search={() => send("my usual")} />
-          <a href="#delivery">Edit profile</a>
+          {profile.distant && (
+            <small role="status">
+              Location is far from the city centre. Check your delivery address.
+            </small>
+          )}
+          {chat?.search_mode === "local" && <small>Local search</small>}
+          {chat?.search_mode === "google" && (
+            <small>Messages and menu context may go to Google Gemini. Omit personal details.</small>
+          )}
         </div>
       </header>
       <div className="workspace">
@@ -197,87 +345,79 @@ export function Genie({ profile }: { profile: Profile }) {
           <div className="spread channel">
             <div className="choices">
               <span className="avatar" aria-hidden="true">
-                ✦
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 32 32"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                >
+                  <path d="M3 15h26a13 12 0 0 1-26 0ZM11 28h10M11 10c-4-4 4-5 0-8m9 8c-4-4 4-5 0-8" />
+                </svg>
               </span>
               <h2>Chat with Genie</h2>
+              {badge && <span className={`status-pill ${badge.tone}`}>{badge.label}</span>}
             </div>
-            <small>{connected ? "Live updates" : "Connecting…"}</small>
+            <small className={connected ? "conn conn-on" : "conn"} aria-live="polite">
+              {profileNotice || (connected ? "Live updates" : "Connecting…")}
+            </small>
           </div>
           <div className="dialogue" ref={dialogue}>
             {!chat?.history?.length && !active && (
               <div className="intro">
-                <span className="eyebrow">YOUR FOOD ASSISTANT</span>
+                <Platter />
+                <span className="eyebrow">{profile.city} · MENU</span>
                 <h3>
                   What are you
                   <br />
                   craving today<span>?</span>
                 </h3>
-                <p>
-                  Tell me a dish, a budget or a delivery time. I’ll check what fits your
-                  preferences.
-                </p>
-                <div className="choices">
-                  {examples.map((t) => (
-                    <button
-                      type="button"
-                      className="chip"
-                      key={t}
-                      disabled={!chat || disabled}
-                      onClick={() => send(t)}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
+                <p>Try a dish, a price or a delivery time.</p>
+                {starters}
               </div>
             )}
-            {chat?.history?.slice(0, active ? undefined : -1).map((line, index, list) => (
-              <p className="older" key={list.slice(0, index + 1).join("|")}>
-                {line}
-              </p>
-            ))}
-            {message && <p className="sent">{message}</p>}
-            {traces.length > 0 && (
-              <details className="trace" open={active}>
-                <summary>
-                  {active ? "Checking" : "View"} tool activity · {traces.length}
-                </summary>
-                {traces.map((t, index) => (
-                  <div
-                    key={traces
-                      .slice(0, index + 1)
-                      .map((step) => step.name)
-                      .join("|")}
-                    className="spread"
-                  >
-                    <span>
-                      {t.purpose}
-                      <code>{t.name}</code>
-                    </span>
-                    <small>
-                      {t.count === undefined
-                        ? t.status
-                        : `${t.count} ${t.count === 1 ? "match" : "matches"}`}{" "}
-                      · {t.ms} ms
-                    </small>
-                  </div>
-                ))}
-              </details>
-            )}
-            <div aria-live="polite" aria-atomic="true">
-              {(chat?.reply || active) && (
-                <p className="reply">{active ? answer || "Checking your basket…" : chat?.reply}</p>
+            {past.map(({ id, traces, reply }, index) => {
+              const row = previous.find((r) => r.id === id);
+              return (
+                <Fragment key={id ?? `legacy-${past.length - index}`}>
+                  {row && <p className="sent">{row.message}</p>}
+                  <Activity traces={traces} past />
+                  <p className="older">{reply}</p>
+                </Fragment>
+              );
+            })}
+            {prompt && <p className="sent">{prompt}</p>}
+            <Activity traces={active ? traces : (current?.traces ?? [])} active={active} />
+            <div ref={latest} aria-busy={active}>
+              {active && (
+                <p className="reply" aria-hidden="true">
+                  {answer || "Checking your basket…"}
+                </p>
               )}
+              <div aria-live="polite" aria-atomic="true">
+                {!active && chat?.reply && <p className="reply">{chat.reply}</p>}
+              </div>
             </div>
-            {!active && (
+            {!active && chat?.suggestions && starters}
+            {!active && !!chat?.options?.length && (
               <div className="offers">
-                {chat?.options?.map((d) => (
+                {chat?.options?.map((d, index) => (
                   <article className="offer" key={d.dish_id}>
                     <div className="spread">
-                      <small>{d.restaurant ?? "Same kitchen"}</small>
+                      <small>
+                        <b>Option {index + 1}</b> · {d.restaurant ?? "Basket kitchen"} · {
+                          d.dish_id
+                        }{" "}
+                      </small>
                       <b>{money(d.price)}</b>
                     </div>
-                    <h4>{d.name}</h4>
+                    <h3>{d.name}</h3>
+                    {(d.quantity ?? 1) > 1 && (
+                      <small>{d.quantity} portions · price per portion</small>
+                    )}
                     <p>
                       {d.veg_type} · Spice {d.spice_level}/5 · {d.eta_minutes} min
                     </p>
@@ -290,22 +430,23 @@ export function Genie({ profile }: { profile: Profile }) {
                       className="chip"
                       type="button"
                       disabled={disabled}
+                      aria-label={`Add ${d.dish_id} · ${d.name}`}
                       onClick={() => send(`add ${d.dish_id}`)}
                     >
-                      Add {d.dish_id} +
+                      Add to basket +
                     </button>
                   </article>
                 ))}
               </div>
             )}
-            {chat?.has_more && (
+            {!active && chat?.has_more && (
               <button
                 type="button"
                 className="link"
                 disabled={disabled}
                 onClick={() => send("more options")}
               >
-                Show more
+                Next options
               </button>
             )}
             {expired && (
@@ -320,22 +461,27 @@ export function Genie({ profile }: { profile: Profile }) {
                 {cart.items.map((d) => (
                   <div key={d.dish_id} className="spread">
                     <span>
-                      {d.quantity} × {d.name}
+                      {d.quantity} × {d.name}{" "}
                     </span>
                     <span>{money(d.line_total)}</span>
                   </div>
                 ))}
                 <div className="spread">
-                  <span>Fees</span>
+                  <span>Fees </span>
                   <span>{money(cart.fees)}</span>
                 </div>
                 <div className="spread total">
-                  <strong>Payable</strong>
+                  <strong>Payable </strong>
                   <strong>{money(cart.total)}</strong>
                 </div>
                 <p>
                   {card.destination} · {cart.eta_minutes} min
                 </p>
+                {!connected ? (
+                  <p role="status">Reconnect before confirming.</p>
+                ) : (
+                  !!draft.trim() && <p role="status">Send or clear your draft before confirming.</p>
+                )}
                 {card.high && (
                   <p className="warn">
                     {card.stage === 1
@@ -347,58 +493,49 @@ export function Genie({ profile }: { profile: Profile }) {
                   <button
                     type="button"
                     className="solid"
-                    disabled={!connected || !!draft.trim()}
+                    disabled={disabled || !connected || !!draft.trim()}
                     onClick={() => send("yes")}
                   >
                     {card.high && card.stage === 1 ? "Yes, continue" : "Yes, place order"}
                   </button>
-                  <button type="button" className="chip" onClick={() => send("edit")}>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className="chip"
+                    onClick={() => send("edit")}
+                  >
                     Edit
                   </button>
-                  <button type="button" className="chip" onClick={() => send("no")}>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className="chip"
+                    onClick={() => send("no")}
+                  >
                     No
                   </button>
                 </div>
               </section>
             )}
-            {orders.map((o) => (
-              <article className="order" key={o.order_id}>
-                <div className="spread">
-                  <b>Order · {o.order_id.slice(0, 8)}</b>
-                  <strong>{money(o.total)}</strong>
-                </div>
-                <p aria-live="polite">{human(o.status)}</p>
-                <div className="choices">
-                  <button
-                    className="link"
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => send(`track ${o.order_id}`)}
-                  >
-                    Track order
-                  </button>
-                  {["PLACED", "ACCEPTED"].includes(o.status) && (
-                    <button
-                      className="link"
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => send(`cancel ${o.order_id}`)}
-                    >
-                      Cancel order
-                    </button>
-                  )}
-                </div>
-              </article>
-            ))}
+            {syncError && !error && (
+              <div role="alert" className="warn banner">
+                Basket updates paused. Reconnect before ordering.{" "}
+                <button type="button" className="link" onClick={() => sync.current(true)}>
+                  Reconnect
+                </button>
+              </div>
+            )}
             {error && (
-              <div role="alert" className="warn">
+              <div role="alert" className="warn banner">
                 {error}{" "}
                 <button
                   className="link"
                   type="button"
                   onClick={() => {
+                    setSyncError(true);
                     setError("");
-                    setChat(null);
+                    setMessage("");
+                    setTraces([]);
                     sync.current(true);
                   }}
                 >
@@ -407,22 +544,49 @@ export function Genie({ profile }: { profile: Profile }) {
               </div>
             )}
           </div>
-          <Voice
-            key={chat?.revision}
-            language={speechLanguage}
-            onLanguage={setSpeechLanguage}
-            disabled={!chat || disabled || !!draft}
-            onDraft={(text) => {
-              draftRevision.current = chat?.revision;
-              setDraft(text);
-              composer.current?.focus();
-            }}
-            review={
-              card && cart
-                ? `${cart.items.map((item) => `${item.quantity} times ${item.name}`).join(", ")}. Total ${cart.total} rupees. Estimated delivery ${cart.eta_minutes} minutes. Do you confirm?`
-                : ""
-            }
-          />
+          {orders.length > 0 && (
+            <details
+              className="orders-strip"
+              open={ordersOpen}
+              onToggle={(e) => setOrdersOpen(e.currentTarget.open)}
+            >
+              <summary>Recent orders · {orders.length}</summary>
+              <div className="orders-grid">
+                {orders.map((o) => (
+                  <article className="order" key={o.order_id}>
+                    <div className="spread">
+                      <b>Order · {o.order_id.slice(0, 8)} </b>
+                      <strong className="num">{money(o.total)}</strong>
+                    </div>
+                    <p aria-live="polite">{human(o.status)}</p>
+                    <div className="choices">
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={disabled}
+                        aria-label={`Track order · ${o.order_id.slice(0, 8)}`}
+                        onClick={() => send(`track ${o.order_id}`)}
+                      >
+                        Track order
+                      </button>
+                      {["PLACED", "ACCEPTED"].includes(o.status) && (
+                        <button
+                          className="link"
+                          type="button"
+                          disabled={disabled}
+                          aria-label={`Cancel order · ${o.order_id.slice(0, 8)}`}
+                          onClick={() => send(`cancel ${o.order_id}`)}
+                        >
+                          Cancel order
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </details>
+          )}
+          <VoiceStatus voice={voice} />
           <form
             className="composer"
             onSubmit={(e) => {
@@ -435,13 +599,15 @@ export function Genie({ profile }: { profile: Profile }) {
               value={draft}
               aria-label="Message Genie"
               maxLength={500}
-              placeholder="Ask for a dish or edit…"
+              placeholder="Try “dosa under ₹300”"
               disabled={!chat || disabled}
               onChange={(e) => {
+                voice.cancel();
                 draftRevision.current = chat?.revision;
                 setDraft(e.target.value);
               }}
             />
+            <VoiceButton voice={voice} />
             <button
               type="submit"
               disabled={!chat || disabled || !draft.trim()}
@@ -451,6 +617,7 @@ export function Genie({ profile }: { profile: Profile }) {
               ↑
             </button>
           </form>
+          <VoiceMeta voice={voice} />
         </section>
         <aside aria-label="Live basket" className="basket surface">
           {basket ?? "Loading basket…"}
@@ -468,7 +635,7 @@ export function Genie({ profile }: { profile: Profile }) {
           >
             Open basket · {cart.items.reduce((n, l) => n + l.quantity, 0)}{" "}
             <b>
-              {money(cart.total)} {cart.eta_minutes ? ` · ${cart.eta_minutes} min` : ""}
+              {money(cart.total)} {cart.eta_minutes !== null ? ` · ${cart.eta_minutes} min` : ""}
             </b>
           </button>
           <dialog ref={sheet} aria-label="Your basket">

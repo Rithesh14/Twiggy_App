@@ -1,6 +1,41 @@
 # Engineering decisions
 
-Reviewed 22 December 2026. Implemented choices below apply to the local foundation. Future policies remain reviewable assumptions wherever the organizer has not fixed a value.
+Reviewed 25 December 2026. Implemented choices below cover both the hosted Railway + Supabase deployment and earlier local phases.
+
+## Hosted deployment and Step 4–6 updates (25 December 2026)
+
+- **MCP error-schema RE2/ECMA-262 compatibility:** `@modelcontextprotocol/inspector` v2.20.0 refused to evaluate the regex lookahead `^(?!RECONFIRM_REQUIRED$)[A-Z][A-Z0-9_]*$` on denied tool calls. Replaced all 8 occurrences in `docs/mcp-tools.json` with semantically identical JSON Schema 2020-12 (`"pattern": "^[A-Z][A-Z0-9_]*$"`, `"not": { "const": "RECONFIRM_REQUIRED" }`). New pinned SHA-256: `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb` (supersedes `373f85ea…` below). Verified `PRIVATE_KIT_CONTRACTS_OK` and **11/11** live Inspector CLI checks including `ALLERGEN_CONFLICT` and `CONFIRMATION_INVALID`.
+- **Bounded live Gemini agent (`apps/api/genie/agent.py`):** supersedes phrase-only `Google.suggest()` when `GENIE_LIVE=true`. Uses up to 4 tool-calling rounds over authenticated HTTP MCP; exposes no `place_order` or `cancel_order` tools; executes `approve`, `decline`, `reset`, and explicit UUID `cancel`/`track` button actions deterministically; strips generic query fillers (`food`, `khana`, etc.); ensures `prefer_usual` calls MCP and reports accurate disabled/cancelled-only/pending/delivered states (using `Threads.order_statuses` reading only the owner's `twiggy.genie_events` feed — zero `twiggy.orders` access from Genie); does not retry on `429`, falling back locally instead.
+- **Voice transport disclosure (`apps/web/src/genie/Voice.tsx`):** Web Speech API runs with `processLocally = false` across 5 options (`en-IN`, `hinglish` mapped to `en-IN`, `hi-IN`, `en-US`, `en-GB`), with an explicit UI disclosure that audio goes to the browser vendor. `Read preview`/`Mute` uses local-only `speechSynthesis`.
+- **Migrations `0004`–`0005`:** `0004_optional_budget.py` and `0005_user_names.py` extend the schema beyond `0003_extras.py`.
+- **Hosted Railway + Supabase topology:** single container in **Railway EU West (Amsterdam)** (`europe-west4-drams3a`, `1` replica to preserve in-memory `Delegations` and `Limits`) paired with **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) login via Session pooler (`port 5432`, `sslmode=require`). `WEB_ORIGIN=https://${{RAILWAY_PUBLIC_DOMAIN}}`, `TWIGGY_CLOCK_IST=19:00` (so kitchens stay open 24/7 for evaluation). On Supabase Free without custom SMTP, `Confirm email` is disabled; `AccountPanel.tsx` keeps the OTP confirmation form intact for custom SMTP/Pro environments.
+
+## Phase 8 third audit
+
+- A request for something cheap without a number asks for a maximum spend. A request for the cheapest named dish sorts eligible results without adding one. A diet declaration in the same message remains active through the budget follow-up.
+- Duplicate dish IDs with identical kitchen and dish data share one selectable position. Conflicting data stops selection. The existing six-call budget and the public MCP schema remain unchanged.
+- Preserve the existing estimated location header. A second response header indicates when a supplied point was replaced. This is a save-time warning because the stored median alone cannot reveal the original point.
+- Pause group writes while refresh is unavailable. The saved review can return to use only after a successful read confirms the quote, basket and expiry. An expired session stops response handling immediately.
+- The local evaluator checks the range of page sizes allowed by the reviewed MCP contract and rejects cursors for an initial empty search. Only a direct statement of no results can satisfy the revised wording check. Continue reporting the older wording metric separately.
+
+## Phase 8 second audit
+
+- Keep server checkout eligibility aligned with the strict browser contract. A matching version alone cannot establish that the kitchen remains open.
+- Use turn IDs to associate confirmed prompts, replies and redacted activity. Only completed turns enter the local prompt history. A revision can also represent a memory or lease change.
+- Use a shared effective location for profile, search and checkout. The profile response uses the X-Twiggy-Location header to distinguish estimated and distant points without changing the stored address constraint or the profile JSON contract. At 40 through 100 km the simulator flags the distance. Beyond 100 km it uses the existing city estimate.
+- Compare all eligible pages within the six-call turn budget before ranking. Preserve the user's sort across refinements. Ask for a narrower request when the comparison cannot be completed.
+- The [second review](PHASE_8_ROUND_TWO.md) records the revised local evaluator. It checks received arguments at the authenticated MCP receiver, independently of later changes to conversation state. The original wording score remains available alongside the reviewed and strict outcomes.
+
+## Phase 8 audit follow-up
+
+- Local mode parses requests and generates replies in the controller. The optional remote adapter receives a search fragment only. Its output cannot confirm or cancel orders. A change to model-driven planning, new exported chat context or extra calls per turn would change privacy, cost and approval boundaries.
+- Distinguish an explicit food exclusion or self-declared diet from a dish preference. Carry those food restrictions across searches and into mutations and checkout. “Reset search” clears conversational filters. Saved profile and active cart limits remain authoritative. A new dish requested “instead” drops search-only delivery windows and minimum prices. Keep tighter upper budgets and explain conflicting corrections.
+- Preserve the last edited line while browsing. Clear its reference on an external cart version change or when the line is removed. The current page has four numbered offers. The basket uses an independent numbered list and exact dish IDs. Sorting is over eligible results from the complete city search before truncation.
+- Treat the estimate source separately from the delivery address. Web signups normally use the city median for ETA. Normalize points over 100 km away on explicit save and legacy reads, retaining the address for delivery. Current IST is the default for an unset or empty clock. The demo and repeatable tests pin 19:00 IST.
+- Preserve the eight tool names, field sets and input/output schemas. Update the search description to explain the clock and opted-in history. The re-pinned discovery file has SHA-256 `373f85eacd650fe97f260e710014c574bd8333e5f5e8d9105b6febf2ef810ef4`. The private kit contract test enforces equality of the tool input fields.
+- The Phase 8 local evaluation reports both the original refusal wording verdict and a revised check requiring successful zero-match evidence. Earlier scores and reference fixtures stay intact. See [the comparison](PHASE_8_AUDIT.md#supplied-evaluation-and-scoring-change).
+- Keep the last eight assistant replies with redacted tool summaries on the authenticated thread. Original user messages live in this browser tab only. Use runtime response validation and bounded read retries. The review card must match a previewable cart version. Do not replay a write after a transport failure.
+- Readback uses locally available Hindi for Hindi and English for English. The app never selects a network voice. Keep the input panel mounted while cancelling recognition and playback on revision changes.
 
 ## Phase 8 choices
 
@@ -18,8 +53,8 @@ Reviewed 22 December 2026. Implemented choices below apply to the local foundati
 ## Phase 7.5A–C choices
 
 - Keep the reference catalogue, evaluator and original budgets unchanged. Add controls using a temporary restaurant on the disposable database. Verify the mapping against the pinned review when both private inputs are available.
-- Interpret a party request as one identical portion per person with the strictest diet and all stated exclusions. Follow-up filters can narrow visible choices. A new explicit search starts with fresh search filters. Active cart and profile constraints still apply.
-- Offer four local speech input languages and regions. Keep playback in English because the review text uses English. Wait for recognition to finish before exposing a draft and discard incomplete or interrupted input. A transcript never triggers submission.
+- Interpret a party request as one identical portion per person with the strictest diet and all stated exclusions. Follow-up filters can narrow visible choices. A new explicit search resets dish preferences subject to the Phase 8 food restrictions above. Active cart and profile constraints still apply.
+- Offer four local speech input languages and regions. Phase 8 adds local Hindi readback to the original English playback. Wait for recognition to finish before exposing a draft and discard incomplete or interrupted input. A transcript never triggers submission.
 
 ## Phase 7 choices
 
@@ -31,7 +66,7 @@ Reviewed 22 December 2026. Implemented choices below apply to the local foundati
 ## Phase 6 local measurement
 
 - Freeze all three private JSON digests and the reviewed annotation CSV. Check alignment and recompute the eligibility counts before accepting a run. A missing budget becomes ₹500 only in the evaluation adapter. Preserve any explicit cap.
-- Use the city median as a simulated point. The independent checker uses the spherical law of cosines and integer paise. The service maintains the 19:00 IST simulation. Lunch results must also be open at 12:30 IST. “Light” uses the Healthy category for lunch, dinner omits Desserts and dessert requests use that category. These are catalogue proxies.
+- Use the city median as a simulated point. The independent checker uses the spherical law of cosines and integer paise. The evaluation service pins the 19:00 IST simulation. Lunch results must also be open at 12:30 IST. “Light” uses the Healthy category for lunch, dinner omits Desserts and dessert requests use that category. These are catalogue proxies.
 - Keep all supplied requests as development regression cases. Report the first failed run and the rerun after parser fixes. Keep the separately pinned wording and eggetarian checks out of the supplied denominator. These small supplements only test their specified behavior.
 - A scripted approval requires a current, eligible, server-derived preview checked against committed state. A refusal requires a relevant search, a no-match response and a question with no mutation. Missing evidence stays unobserved. Report the fraction satisfying the reviewed goal separately from the fraction exercising every flag.
 - Hard-disable inference in fixture servers. With no model usage, provider cost is zero. Unavailable metering is unknown. Any future provider comparison needs explicit approval, model and prompt pins, mutually exclusive billed categories and a dated price source.

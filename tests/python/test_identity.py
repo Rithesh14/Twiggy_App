@@ -257,3 +257,133 @@ def test_atomic_rollback(client: TestClient, owner: Engine):
                     "drop trigger test_py_reject on twiggy.credentials; drop function twiggy.test_py_reject()"
                 )
             )
+
+
+def test_city_estimate(client: TestClient):
+    assert client.post("/api/auth/signup", json=account()).status_code == 200
+    profile = {**VALID, "address": "Unit 12"}
+    assert client.put("/api/profile", json={**profile, "latitude": 18}).status_code == 400
+    first = client.put("/api/profile", json=profile)
+    assert first.status_code == 200
+    assert first.json()["address"] == "Unit 12"
+    assert client.put("/api/profile", json=DELIVERY).status_code == 200
+    assert client.put("/api/profile", json=profile).json()["latitude"] == 18.25
+    assert (
+        client.put("/api/profile", json={**profile, "address": "Unit 13"}).json()["latitude"]
+        == first.json()["latitude"]
+    )
+
+
+def test_optional_budget_and_eval_requirement(client: TestClient, owner: Engine):
+    assert (
+        client.post(
+            "/api/eval/token", json={k: v for k, v in VALID.items() if k != "budget"}
+        ).status_code
+        == 400
+    )
+    assert client.post("/api/eval/token", json={**VALID, "budget": None}).status_code == 400
+    assert client.post("/api/auth/signup", json=account()).status_code == 200
+    cookie_digest = digest(client.cookies[COOKIE])
+    no_budget = {k: v for k, v in DELIVERY.items() if k != "budget"}
+    saved = client.put("/api/profile", json={**no_budget, "budget": None})
+    assert saved.status_code == 200 and saved.json()["budget"] is None
+    assert client.get("/api/profile").json()["budget"] is None
+    omitted = client.put("/api/profile", json=no_budget)
+    assert omitted.status_code == 200 and omitted.json()["budget"] is None
+    with owner.begin() as db:
+        actor = db.scalar(
+            text("select user_id from twiggy.credentials where digest=:d"), {"d": cookie_digest}
+        )
+        assert (
+            db.scalar(
+                text("select budget_paise from twiggy.profiles where user_id=:u"), {"u": actor}
+            )
+            is None
+        )
+        db.execute(
+            text(
+                """insert into twiggy.genie_threads (user_id,revision,data)
+                values (:u,0,cast(:d as jsonb))
+                on conflict (user_id) do update set data=excluded.data"""
+            ),
+            {
+                "u": actor,
+                "d": json.dumps(
+                    {
+                        "search_guards": {"diet": "veg", "exclude_allergens": ["peanut"]},
+                        "history": ["Old reply"],
+                        "dialog": [{"role": "user", "text": "old"}],
+                        "options": [{"dish_id": "D0001"}],
+                        "orders": {"o1": {"order_id": "o1", "status": "DELIVERED", "total": 100}},
+                        "recent": ["o1"],
+                    }
+                ),
+            },
+        )
+    # Identical profile save keeps chat history and search_guards.
+    assert client.put("/api/profile", json=no_budget).status_code == 200
+    with owner.connect() as db:
+        data = db.scalar(
+            text("select data from twiggy.genie_threads where user_id=:u"), {"u": actor}
+        )
+        assert data and "search_guards" in data and data.get("history") == ["Old reply"]
+    # Changing budget (or city/diet/allergens/coords) resets chat content, keeping orders/recent.
+    assert client.put("/api/profile", json={**no_budget, "budget": 500}).status_code == 200
+    with owner.connect() as db:
+        data = db.scalar(
+            text("select data from twiggy.genie_threads where user_id=:u"), {"u": actor}
+        )
+        assert data == {
+            "orders": {"o1": {"order_id": "o1", "status": "DELIVERED", "total": 100}},
+            "recent": ["o1"],
+        }
+
+
+def test_user_names_rls_isolation(client: TestClient, owner: Engine):
+    first = {**account(), "first_name": " Asha ", "last_name": "Rao "}
+    assert client.post("/api/auth/signup", json=first).status_code == 200
+    a_digest = digest(client.cookies[COOKIE])
+    second = {**account(), "first_name": "Vikram", "last_name": "Nair"}
+    assert client.post("/api/auth/signup", json=second).status_code == 200
+    b_digest = digest(client.cookies[COOKIE])
+    with owner.connect() as db:
+        actor_a = db.scalar(
+            text("select user_id from twiggy.credentials where digest=:d"), {"d": a_digest}
+        )
+        actor_b = db.scalar(
+            text("select user_id from twiggy.credentials where digest=:d"), {"d": b_digest}
+        )
+        assert db.execute(
+            text("select first_name, last_name from twiggy.users where id=:u"), {"u": actor_a}
+        ).one() == ("Asha", "Rao")
+    engine = runtime_engine(RUNTIME)
+    try:
+        with engine.begin() as db:
+            db.execute(text("select set_config('twiggy.actor_id',:id,true)"), {"id": str(actor_b)})
+            assert (
+                db.execute(
+                    text("select first_name from twiggy.users where id=:u"), {"u": actor_a}
+                ).one_or_none()
+                is None
+            )
+            assert (
+                db.execute(
+                    text("update twiggy.users set first_name='Mallory' where id=:u"), {"u": actor_a}
+                ).rowcount
+                == 0
+            )
+        with engine.begin() as db:
+            db.execute(text("select set_config('twiggy.actor_id',:id,true)"), {"id": str(actor_a)})
+            assert (
+                db.execute(
+                    text("update twiggy.users set first_name='Ananya' where id=:u"), {"u": actor_a}
+                ).rowcount
+                == 1
+            )
+        with owner.connect() as db:
+            assert (
+                db.scalar(text("select first_name from twiggy.users where id=:u"), {"u": actor_a})
+                == "Ananya"
+            )
+    finally:
+        engine.dispose()

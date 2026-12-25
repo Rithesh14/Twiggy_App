@@ -33,7 +33,7 @@ def open_at(restaurant: Data, minute: int = 19 * 60) -> bool:
 def distance(a: Data, b: Data) -> float:
     for p in (a, b):
         if any(
-            not isinstance(p.get(k), (int, float)) or not abs(p[k]) <= bound
+            type(p.get(k)) not in (int, float) or not abs(p[k]) <= bound
             for k, bound in (("latitude", 90), ("longitude", 180))
         ):
             raise Denial("NO_LOCATION")
@@ -58,15 +58,16 @@ def valid_tags(tags: Any) -> bool:
 class Restrictions:
     diet: str
     excluded: list[str]
-    cap_paise: int
+    cap_paise: int | None
     eta_limit: int | None
 
     def public(self) -> Data:
         result: Data = {
             "diet": self.diet,
             "exclude_allergens": self.excluded,
-            "max_total": inr(max(0, self.cap_paise)),
         }
+        if self.cap_paise is not None:
+            result["max_total"] = inr(max(0, self.cap_paise))
         if self.eta_limit is not None:
             result["max_eta_minutes"] = self.eta_limit
         return result
@@ -86,11 +87,16 @@ def limits(profile: Data, cart: Data, c: Data) -> Restrictions:
     ]
     if not all(valid_tags(t) for t in tags) or any(d not in DIETS for d in diets):
         raise Denial("SAFETY_UNKNOWN")
-    cap = profile["budget_paise"]
-    if cart.get("cap_paise") is not None:
-        cap = min(cap, cart["cap_paise"])
-    if "max_total" in c:
-        cap = min(cap, paise(c["max_total"]) - int(c.get("strict_under", False)))
+    caps = [
+        v
+        for v in (
+            profile.get("budget_paise"),
+            cart.get("cap_paise"),
+            paise(c["max_total"]) - int(c.get("strict_under", False)) if "max_total" in c else None,
+        )
+        if v is not None
+    ]
+    cap = min(caps, default=None)
     eta = [v for v in [cart.get("eta_limit"), c.get("max_eta_minutes")] if v is not None]
     return Restrictions(
         next(d for d in DIETS if d in diets),

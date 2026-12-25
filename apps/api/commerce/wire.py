@@ -58,7 +58,7 @@ def query_fields(pairs: list[tuple[str, str]]) -> Data:
             if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", v):
                 raise Denial("INVALID_REQUEST")
             q[name] = Decimal(v)
-        elif name in {"veg_only", "strict_under"} and v in {"true", "false"}:
+        elif name in {"veg_only", "strict_under", "prefer_usual"} and v in {"true", "false"}:
             q[name] = v == "true"
         else:
             q[name] = v
@@ -115,8 +115,6 @@ def _normalize(raw: object, mcp: bool, nested: bool = False) -> Data:
 def validate(name: str, raw: object, *, mcp: bool = False) -> Data:
     try:
         data = _normalize(raw, mcp or name == "preview_order")
-        if not mcp and "prefer_usual" in data:
-            raise ValueError
         if not INPUTS[name].is_valid(data):
             raise ValueError
         if name == "add_to_cart":

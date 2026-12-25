@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from .auth import Denied, authenticate
 from .config import Settings
 from .contracts import Confirmation, Evaluation, Input, Login, Profile, Signup
-from .db.identity import IdentityStore
+from .db.identity import IdentityStore, ProfileView
 
 
 class Limits:
@@ -106,7 +106,12 @@ def register_accounts(app: FastAPI, settings: Settings, store: IdentityStore) ->
         if not identity:
             return JSONResponse({"authenticated": False}, status_code=202)
         session = await run_in_threadpool(
-            store.mint_session, identity.actor, identity.expires, r.cookies.get(cookie)
+            store.mint_session,
+            identity.actor,
+            identity.expires,
+            r.cookies.get(cookie),
+            identity.first_name,
+            identity.last_name,
         )
         if not session:
             raise Denied(401, "SESSION_EXPIRED")
@@ -147,17 +152,28 @@ def register_accounts(app: FastAPI, settings: Settings, store: IdentityStore) ->
         return response
 
     @app.get("/api/auth/session")
-    def session(r: Request) -> dict[str, bool]:
-        return {"authenticated": store.resolve_session(r.cookies.get(cookie)) is not None}
+    async def session(r: Request) -> dict[str, bool]:
+        limits.check(r, 120)
+        actor = await run_in_threadpool(store.resolve_session, r.cookies.get(cookie))
+        return {"authenticated": actor is not None}
+
+    def profile_response(view: ProfileView | None) -> Response:
+        if view is None:
+            return JSONResponse(None)
+        headers = {"X-Twiggy-Location": view.notice} if view.notice else {}
+        if view.adjusted:
+            headers["X-Twiggy-Location-Adjusted"] = "true"
+        return JSONResponse(view.data, headers=headers)
 
     @app.get("/api/profile")
-    def profile(r: Request) -> Response:
-        actor = store.resolve_session(r.cookies.get(cookie))
+    async def profile(r: Request) -> Response:
+        limits.check(r, 120)
+        actor = await run_in_threadpool(store.resolve_session, r.cookies.get(cookie))
         if actor is None:
             raise Denied(401, "AUTHENTICATION_REQUIRED")
         if r.query_params:
             raise Denied(400, "INVALID_REQUEST")
-        return JSONResponse(store.read_profile(actor))
+        return profile_response(await run_in_threadpool(store.read_profile, actor))
 
     @app.put("/api/profile")
     async def save(r: Request) -> Response:
@@ -166,7 +182,10 @@ def register_accounts(app: FastAPI, settings: Settings, store: IdentityStore) ->
         if actor is None:
             raise Denied(401, "AUTHENTICATION_REQUIRED")
         data = await parse(r, Profile, "INVALID_PROFILE")
-        return JSONResponse(await run_in_threadpool(store.save_profile, actor, data))
+        saved = await run_in_threadpool(store.save_profile, actor, data)
+        if saved is None:
+            raise Denied(503, "CATALOGUE_UNAVAILABLE")
+        return profile_response(saved)
 
     @app.post("/api/eval/token")
     async def issue(r: Request) -> Response:

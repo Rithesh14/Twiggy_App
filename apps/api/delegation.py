@@ -36,6 +36,9 @@ class Delegations:
         self.active: dict[str, Grant] = {}
 
     def issue(self, grant: Grant) -> str:
+        now = monotonic()
+        for expired in [token for token, old in self.active.items() if old.deadline <= now]:
+            self.revoke(expired)
         key = "Bearer genie_" + token_urlsafe(32)
         self.active[key] = grant
         return key

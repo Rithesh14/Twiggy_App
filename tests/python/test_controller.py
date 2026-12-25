@@ -54,7 +54,7 @@ def test_interrupted_approval_checks_receipt_instead_of_submitting_twice():
     tools.session = "local-test"
     tools.call = AsyncMock(
         side_effect=[
-            {"ok": True, "cart": {"version": 1}},
+            {"ok": True, "cart": {"version": 1, "can_preview": True}},
             Offline(),
             {"ok": True, "cart": {"version": 2}},
             {"ok": True, "order": {"order_id": "receipt", "status": "PLACED"}},

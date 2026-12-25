@@ -1,63 +1,5 @@
-export type Item = { dish_id: string; name: string; quantity: number; line_total: number };
-export type Cart = {
-  version: number;
-  items: Item[];
-  total: number;
-  fees: number;
-  eta_minutes: number | null;
-  can_preview: boolean;
-  blockers: string[];
-  effective_constraints: {
-    max_total: number;
-    diet: string;
-    exclude_allergens: string[];
-    max_eta_minutes?: number;
-  };
-};
-export type Order = { order_id: string; status: string; total: number };
-export type Trace = {
-  type: "tool";
-  name: string;
-  purpose: string;
-  ms: number;
-  count?: number;
-  status: string;
-  turn_id: string;
-};
-export type Chat = {
-  search_mode: "google" | "local";
-  revision: number;
-  cursor?: number;
-  reply?: string;
-  history?: string[];
-  cart: Cart;
-  options?: {
-    dish_id: string;
-    name: string;
-    price: number;
-    eta_minutes: number;
-    spice_level: number;
-    restaurant?: string;
-    veg_type: string;
-    allergens: string[];
-  }[];
-  has_more?: boolean;
-  card?: {
-    id: string;
-    version: number;
-    expires_at: string;
-    stage: number;
-    high: boolean;
-    destination: string;
-  } | null;
-  recent?: string[];
-  orders?: Record<string, Order>;
-};
-type Update =
-  | Trace
-  | { type: "text"; text: string }
-  | { type: "final"; state: Chat }
-  | { type: "error"; code: string };
+import { chatSchema, updateSchema, type Chat, type Update } from "@twiggy/contracts";
+export type { Chat, Trace, Order, Cart, Item } from "@twiggy/contracts";
 
 export const money = (amount: number) =>
   new Intl.NumberFormat("en-IN", {
@@ -68,20 +10,34 @@ export const money = (amount: number) =>
   }).format(amount);
 export const human = (label: string) => label.replaceAll("_", " ").toLowerCase();
 
+// Settings and lease changes can advance revision without producing a turn.
+export function timeline(chat: Chat | null) {
+  const history = chat?.history ?? [];
+  const rows = history.map((reply, i) => {
+    const traces = chat?.activity?.at(i - history.length) ?? [];
+    return { reply, traces, id: traces[0]?.turn_id };
+  });
+  const current = rows.at(-1)?.reply === chat?.reply ? rows.pop() : undefined;
+  return { older: rows, current };
+}
+
 export async function snapshot(signal: AbortSignal): Promise<Chat> {
-  const response = await fetch("/api/chat", { cache: "no-store", signal });
-  if (response.status === 409 && !signal.aborted) {
+  let response: Response;
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    response = await fetch("/api/chat", { cache: "no-store", signal });
+    if (response.status !== 409 || attempt === 4) break;
     // Only retry reads. A write always requires a new user action.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    return snapshot(signal);
+    await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
   }
+  if (response.status === 401 && !signal.aborted) window.dispatchEvent(new Event("twiggy-expired"));
   if (!response.ok)
     throw new Error(
       response.status === 401
         ? "Session expired. Sign in again."
         : "Basket unavailable. Please reconnect.",
     );
-  return response.json();
+  return chatSchema.parse(await response.json());
 }
 
 export async function sendTurn(
@@ -102,34 +58,60 @@ export async function sendTurn(
       card_id: s.card?.id ?? null,
     }),
   });
+  if (r.status === 401 && !signal.aborted) window.dispatchEvent(new Event("twiggy-expired"));
   if (!r.ok || !r.body)
     throw new Error(
       r.status === 409
         ? "Your conversation changed. Refresh and review it again."
         : r.status === 429
           ? "Too many requests. Please wait a minute."
-          : "The message could not be sent.",
+          : r.status === 401
+            ? "Session expired. Sign in again."
+            : r.status === 400
+              ? "Check your message and try again."
+              : "The message could not be verified. Refresh to check your basket.",
     );
-  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = r.body.pipeThrough(new TextDecoderStream("utf-8", { fatal: true })).getReader();
   let buffer = "";
-  let finished = false;
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += chunk.value;
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      const event: Update = JSON.parse(line);
-      if (event.type === "error")
-        throw new Error(
-          event.code === "MCP_UNAVAILABLE"
-            ? "Order service unavailable. Refresh to check the basket before trying again."
-            : "Refresh to see your latest basket.",
-        );
-      if (event.type === "final") finished = true;
-      onUpdate(event);
+  let final: Extract<Update, { type: "final" }> | undefined;
+  const invalid = "Connection interrupted. Refresh to check your basket.";
+  function consume(line: string) {
+    if (!line.trim()) return;
+    if (final || line.length > 262144) throw new Error(invalid);
+    let event: Update;
+    try {
+      event = updateSchema.parse(JSON.parse(line));
+    } catch {
+      throw new Error(invalid);
     }
+    if (event.type === "error")
+      throw new Error(
+        event.code === "MCP_UNAVAILABLE"
+          ? "Order service unavailable. Refresh to check the basket before trying again."
+          : event.code === "PROFILE_REQUIRED"
+            ? "Save your delivery profile before using chat."
+            : "Refresh to see your latest basket.",
+      );
+    if (event.type === "final") {
+      final = event;
+      return;
+    }
+    onUpdate(event);
   }
-  if (!finished) throw new Error("Connection lost. Check your basket before trying again.");
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += chunk.value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) consume(line);
+      if (buffer.length > 262144) throw new Error(invalid);
+    }
+    consume(buffer);
+    if (!final) throw new Error(invalid);
+    onUpdate(final);
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
@@ -16,10 +17,27 @@ from .config import Settings
 from .db.identity import IdentityStore
 from .db.threads import Threads
 from .delegation import Delegations
+from .genie.agent import run_agent
 from .genie.client import Data, Offline, Tools
 from .genie.controller import Controller, Reply, Turn, present, require
 from .genie.hinglish import SIGNAL, localize
 from .genie.language import Google
+
+
+def record_reply(state: Data, reply: str, activity: list[Data], user_text: str = "") -> None:
+    # Older threads can predate activity tracking. Right-align those entries.
+    history = state.get("history", [])
+    past = state.get("activity", [])
+    state["activity"] = [*([[]] * max(0, len(history) - len(past))), *past, activity][-8:]
+    state["history"] = [*history, reply][-8:]
+    state["reply"] = reply
+    if user_text:
+        dialog = state.get("dialog", [])
+        state["dialog"] = [
+            *dialog,
+            {"role": "user", "text": user_text[:300]},
+            {"role": "assistant", "text": reply[:500]},
+        ][-10:]
 
 
 def register_chat(
@@ -56,7 +74,7 @@ def register_chat(
                     continue
                 order = require(await tools.call("track_order", {"order_id": key}))["order"]
                 state["orders"][key] = order
-                if state["order"]["order_id"] == key:
+                if state.get("order") and state["order"].get("order_id") == key:
                     state["order"] = order
             # Never combine a prior conversation revision with a new cart committed
             # by an in-flight turn in a different tab.
@@ -86,42 +104,77 @@ def register_chat(
 
         state = await run(repo.begin, actor, turn.turn_id, turn.revision)
         queue = asyncio.Queue[Data | None]()
-        emit = queue.put_nowait
+        activity: list[Data] = []
+
+        def emit(event: Data | None) -> None:
+            if event and event.get("type") == "tool" and event.get("status") != "pending":
+                activity.append(
+                    {
+                        k: event[k]
+                        for k in (
+                            "type",
+                            "turn_id",
+                            "call_id",
+                            "name",
+                            "purpose",
+                            "status",
+                            "ms",
+                            "count",
+                        )
+                        if k in event
+                    }
+                )
+            queue.put_nowait(event)
+
         tools = Tools(settings.port, grants, actor, session, turn.turn_id, emit)
 
         async def save() -> None:
             await run(repo.save, actor, turn.turn_id, state, False)
 
-        controller = Controller(tools, state, turn, save, google)
+        order_statuses = await run(repo.order_statuses, actor)
+        controller = Controller(tools, state, turn, save, google, order_statuses=order_statuses)
 
         async def process() -> None:
             try:
+                used_llm = False
                 try:
                     async with asyncio.timeout(32):
-                        reply = await controller.run()
+                        if google is not None:
+                            reply, used_llm = await run_agent(controller, google)
+                        else:
+                            state["reply_source"] = "local"
+                            state.pop("fallback_reason", None)
+                            reply = await controller.run()
                 except Reply as denial:
                     reply = str(denial)
                 except (Offline, TimeoutError):
-                    state["card"] = None
+                    state.update(card=None, revision=turn.revision + 1)
+                    # A failed view_cart has no authoritative new cart version.
+                    if controller.cart:
+                        state["version"] = controller.cart["version"]
+                    warning = "Order service unavailable. Check your basket before trying again."
+                    record_reply(
+                        state,
+                        localize(warning) if SIGNAL.search(turn.text.lower()) else warning,
+                        activity,
+                    )
                     await run(repo.save, actor, turn.turn_id, state, True)
                     emit({"type": "error", "code": "MCP_UNAVAILABLE"})
                     return
                 if not controller.cart:
+                    state.update(card=None, revision=turn.revision + 1)
                     await run(repo.save, actor, turn.turn_id, state, True)
                     emit({"type": "error", "code": "PROFILE_REQUIRED"})
                     return
-                if SIGNAL.search(turn.text.lower()):
-                    state["hinglish"] = True
-                elif turn.text.lower().startswith(("show ", "find ", "order ", "get me ")):
-                    state["hinglish"] = False
-                if state.get("hinglish"):
+                # Use the current utterance. A past Hinglish request must not
+                # force future English queries into the same language.
+                state.pop("hinglish", None)
+                if not used_llm and SIGNAL.search(turn.text.lower()):
                     reply = localize(reply)
                 if "?" in reply:
                     state["question"] = reply
-                state.update(
-                    version=controller.cart["version"], reply=reply, revision=turn.revision + 1
-                )
-                state["history"] = [*state.get("history", []), reply][-8:]
+                state.update(version=controller.cart["version"], revision=turn.revision + 1)
+                record_reply(state, reply, activity, turn.text.strip())
                 await run(repo.save, actor, turn.turn_id, state, True)
                 for index, word in enumerate(reply.split(" ")):
                     emit({"type": "text", "text": word if index == 0 else " " + word})
@@ -135,7 +188,13 @@ def register_chat(
                         },
                     }
                 )
-            except Exception:
+            except (Exception, asyncio.CancelledError) as exc:
+                # Never persist partially computed state or replay a write. A completed
+                # or superseded turn cannot release another request's lease.
+                with suppress(Exception):
+                    await asyncio.shield(run(repo.release, actor, turn.turn_id))
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
                 emit({"type": "error", "code": "REFRESH_CHAT"})
             finally:
                 emit(None)

@@ -10,19 +10,28 @@ def fold(s: str) -> str:
     return " ".join(normalize("NFKC", s).lower().split())
 
 
+def dish_text(value: str) -> str:
+    # Spoken menu labels omit parentheses. Keep every word, including size.
+    return fold(value.replace("(", " ").replace(")", " "))
+
+
 def browse(s: Snapshot, q: Data, replacement: tuple[str, str] | None = None) -> Data:
     if q.get("prefer_usual") and s.usual is None:
         raise Denial("FEATURE_UNAVAILABLE")
     if q.get("city", s.profile["city"]) != s.profile["city"]:
         raise Denial("CITY_CONFLICT")
-    query = fold(q.get("query", ""))
+    raw_query = fold(q.get("query", ""))
+    query = dish_text(raw_query) or raw_query
     by_vendor: dict[str, list[Data]] = {}
     for d in s.dishes.values():
         if q.get("prefer_usual") and (not s.usual or d["id"] not in s.usual):
             continue
         by_vendor.setdefault(d["restaurant_id"], []).append(d)
 
+    unknown_labels = False
+
     def eligible(r: Data) -> list[Data]:
+        nonlocal unknown_labels
         if (
             not open_at(r, s.minute)
             or ("restaurant_name" in q and fold(r["name"]) != fold(q["restaurant_name"]))
@@ -36,7 +45,7 @@ def browse(s: Snapshot, q: Data, replacement: tuple[str, str] | None = None) -> 
                 "max_price" in q and d["price_paise"] > paise(q["max_price"])
             ):
                 continue
-            if query not in fold(d["name"]):
+            if query not in dish_text(d["name"]):
                 continue
             try:
                 if replacement:
@@ -63,6 +72,8 @@ def browse(s: Snapshot, q: Data, replacement: tuple[str, str] | None = None) -> 
                         s, {"dish_id": d["id"], "quantity": q.get("quantity", 1), "constraints": q}
                     )
             except Denial as e:
+                if e.code == "SAFETY_UNKNOWN":
+                    unknown_labels = True
                 if e.code == "NO_LOCATION":
                     raise
                 continue
@@ -90,7 +101,13 @@ def browse(s: Snapshot, q: Data, replacement: tuple[str, str] | None = None) -> 
     def rank(offer: Data) -> tuple[int, int, int, int, float, int, float, str]:
         name = fold(offer["name"])
         alias = re.sub(r"\s*\((regular|special|large|combo)\)$", "", name)
-        priority = 2 if query and query == name else 1 if query and query == alias else 0
+        priority = (
+            2
+            if query and query == dish_text(name)
+            else 1
+            if query and query == dish_text(alias)
+            else 0
+        )
         # Daypart changes ranking only after full eligibility and text matching.
         morning = ("dosa", "idli", "poha", "upma", "paratha")
         meal = ("biryani", "thali", "curry", "rice", "dal", "roti")
@@ -110,6 +127,8 @@ def browse(s: Snapshot, q: Data, replacement: tuple[str, str] | None = None) -> 
         )
 
     def page(rows: list[Data], key: str) -> Data:
+        if not rows and unknown_labels:
+            raise Denial("SAFETY_UNKNOWN")
         offset = int(q.get("cursor", 0))
         end = offset + q.get("limit", 10)
         return {

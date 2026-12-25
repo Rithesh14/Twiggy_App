@@ -1,5 +1,22 @@
 # Known issues and open decisions
 
+## Current hosted status (25 December 2026)
+
+Resolved since Phase 8 local baseline:
+- **Hosted HTTPS, Auth, DB & SSE:** deployed on Railway EU West (Amsterdam) + Supabase (`eu-west-1`, `twiggy_app` RLS role). Passed `release_smoke.py --exercise-orders --wait-delivery`, **34/34** M1–M5 prod checks, Auth/cookie/logout/re-login, 2-account Group orders, and `150s` SSE (`5/5` events, `0` errors).
+- **MCP Inspector interoperability:** fixed lookahead regex in `docs/mcp-tools.json` (`f3e3fde8…`); **11/11** live `@modelcontextprotocol/inspector` v2.20.0 checks passed including `ALLERGEN_CONFLICT` and `CONFIRMATION_INVALID`.
+- **Cross-region latency:** moving Railway from `US East` to **EU West (Amsterdam)** reduced `view_cart` `2,937 → 648 ms`, `search_restaurants` `3,205 → 701 ms`, and `409` retries `10 → 0`.
+- **Live Gemini evals:** measured on `gemini-3.5-flash-lite` free tier (`19/40 → 32/40` supplied, `3/4 → 4/4` supplemental, `0` violations).
+
+Still open / honest limitations:
+- **Email OTP on free tier:** Supabase `Confirm email` is **OFF** on the free hosted demo (custom SMTP required to edit templates for `{{ .Token }}`). OTP UI remains implemented and tested locally.
+- **Physical Voice hardware:** `Voice.tsx` uses browser vendor speech (`processLocally = false`); real microphone capture and speaker playback still require manual verification on your device.
+- **Free-tier operational limits:** Railway Free sleeps when idle (cold start on first request); Gemini free tier can emit `http_429` on bursts (falls back gracefully to deterministic local parsing with `0` errors).
+- **Minor UI/ops polish:** `GET /favicon.ico` returns `404` on hard reload; on `360×740`, expanding `Recent orders` leaves ~1 chat line visible before scrolling; `TWIGGY_TRUSTED_PROXY` is unset on Railway (per-peer limits use Railway's edge IP); weather suggestions are not implemented (brief asks for time of day *or* weather).
+- **Verification & release gates:** GitHub public repo push and GitHub-hosted Linux CI remain pending; full `178` integration tests and `44` evals were last run before the final small Step 4–5 patches (unit `369/369`, web `30/30`, build, and all live Railway checks passed). Local `twiggy-demo-api-1` was not rebuilt after the `mcp-tools.json` edit.
+
+**Historical Phase 0–8 table below:**
+
 No failing local foundation check remains. These items limit what can be claimed or implemented in later phases.
 
 | ID | Priority and owner | Evidence, consequence and next action |
@@ -32,9 +49,30 @@ No failing local foundation check remains. These items limit what can be claimed
 | 26 | Release gate · operations | The [local container](PHASE_8_REPORT.md) uses automatic confirmation and synthetic credentials. Never expose it publicly. Verify hosted Auth, database restore, origin and proxy settings, network capacity and durable retention policy before promotion. |
 | 27 | Medium · readiness | A ready response checks the local worker, database access, schema and inventory shape. It does not certify hosted Auth, model access, sufficient quotas or ingest provenance. Verify each separately. |
 
+## Phase 8 hands-on review
+
+- The [third review](PHASE_8_ROUND_THREE.md) addresses specific Hinglish combinations and adds negative tests for ambiguous actions. Supported words and constructions are finite. The review does not establish complete coverage of Hindi, Hinglish or English.
+- After a supplied point beyond 100 km is replaced on save, the response identifies the adjustment. Later reads can only establish that the city estimate is in use. The original remote point is not stored for that purpose.
+- Refusal scoring recognizes bounded English and Hinglish forms and checks actual search evidence. Unsupported paraphrases may receive no credit. Keep this regression metric separate from live model quality.
+
+- The [second review](PHASE_8_ROUND_TWO.md) records the revised local evidence. Four options at a time remain selectable. Searches that cannot be completed within the tool budget request a narrower search. Chat remembers declared restrictions until reset. These declarations do not edit account settings.
+- The profile and checkout now share the same ETA source. Points from 40 through 100 km away retain the supplied coordinates with a warning. A city-based ETA is approximate. An explicit point exactly at the median has the same visible source as a computed estimate because the current schema cannot distinguish them.
+
+- The [external audit review](PHASE_8_AUDIT.md) distinguishes actionable regressions, historical behavior, contract choices and unverified model claims. The revised refusal check is a post-review measurement change on known inputs. Seventeen of the 40 supplied cases still have unobserved flags. Typed word order and unsupported Hindi wording can still affect matching. Sorting uses the received eligible city results. The screen shows four choices at a time and stores at most 40.
+- A transient refresh failure leaves the last visible basket on screen and blocks actions until refresh. A turn error normally releases its own lease. Process termination or a database outage can require the 45-second lease timeout. Single-process limits and delegation remain unsuitable for uncoordinated horizontal scaling.
+
+- [Dialogue replay](PHASE_8_HANDS_ON.md#dialogue-replay) uses local, rule-based search. Greetings and common follow-ups have bounded English and Hinglish coverage. Unknown phrasing can still need clarification. “Filling” ranks meal names first. The catalogue has no nutrition or portion weight data.
+- Treat independent shopping scenarios as separate baskets. An existing basket restricts the kitchen, diet, allergens, delivery time and spending. A new search resets dish preferences. Explicit food exclusions and declared diets remain in chat until “reset search”. Put persistent dietary restrictions in the profile. Keep the same basket to check refusals and quantity changes. Profile edits and a menu format change invalidate old choices. Earlier replies can still appear in history.
+- Price bands refer to the prospective basket total. Both ends are inclusive. “Under” is strict. The server checks the upper limit and the controller filters the lower bound before showing options. A lower bound is a search preference. Editing the basket later can reduce its value. An existing basket cap still applies.
+- Run integration tests and browser tests sequentially. Integration fixtures temporarily change the number of restaurants in a city. Browser profile estimation requires a complete city catalogue and can return a temporary error while those fixtures are active.
+
+- A new web profile uses the median latitude and longitude of the 20 restaurants in the selected city. Saved and legacy address points more than 100 km away use the same estimate for profile, personal basket and group delivery calculations. Nearby supplied coordinates can still produce long travel times. This is a simulator heuristic. Reads leave saved data untouched. An incomplete city catalogue prevents a new estimate. Street geocoding and real road travel times remain unavailable.
+- Local speech availability and installation depend on browser support and policy. Opening voice input checks local support where possible. Only a user action requests a pack download. A separate action starts listening. Pack installation and microphone accuracy have only simulated browser coverage.
+- Chat keeps up to eight question and reply pairs in memory in the current tab. Reloading or receiving another tab’s revision clears the local pairs. Up to eight assistant replies and their available redacted tool summaries are restored. Earlier versions stored no summaries. A provider HTTP failure can return local matches through MCP. It cannot add an item, retry an approval or bypass a failed MCP connection.
+
 ## Phase 7 and 7.5 limits
 
-- Voice needs a local recognition pack for the chosen input language. Readback needs a local English voice. Automated tests use simulated speech, so microphone permissions, device accuracy and real playback still require verification. The text composer remains available.
+- Voice needs a local recognition pack for the chosen input language. Readback needs a matching local English or Hindi voice. Automated tests use simulated speech, so microphone permissions, device accuracy and real playback still require verification. The text composer remains available.
 - Hindi input uses a limited set of Roman and Devanagari words. Group searches assume one identical portion per person. Unrecognized wording can need rephrasing. Meal ranking uses name matches. No general translation or nutritional inference is claimed.
 - Shared carts refresh on authenticated change signals, focus and a 12-second fallback timer. A disconnected or suspended tab can show stale data. The server validates every approval under lock. An account has one active review across personal and shared baskets. A superseded review must be refreshed.
 - The [device check](PHASE_7_5_DEFG_REPORT.md) confirmed audible Windows playback. The user spoke, but the offline engine returned no phrase. Browser recognition and application readback remain unverified. The free-only model check awaits local configuration. The [security review](../security_best_practices_report.md) lists remaining release risks.
