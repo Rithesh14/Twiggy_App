@@ -265,7 +265,7 @@ test("independent accounts share contributions and the owner reviews changes", a
   await guest.close();
 });
 
-test("single mic button streams Hinglish, Hindi and English and commits on hung stop", async ({
+test("single mic button streams, prefers on-device speech and commits on hung stop", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -373,6 +373,97 @@ test("single mic button streams Hinglish, Hindi and English and commits on hung 
   expect(
     JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}").lang,
   ).toBe("en-IN");
+  expect(posts).toBe(0);
+
+  // Reload in the same signed-in session to test on-device available()/install() without an extra signup.
+  await page.addInitScript(() => {
+    const state = {
+      packs: { "en-IN": "downloadable", "hi-IN": "available" } as Record<string, string>,
+      calls: [] as Array<{ lang: string; local: boolean }>,
+    };
+    class LocalEngine {
+      lang = "";
+      processLocally = false;
+      onresult?: (e: unknown) => void;
+      onerror?: (e: unknown) => void;
+      onend?: () => void;
+      static async available(opts: { langs: string[]; processLocally: boolean }) {
+        if (!opts.processLocally) return "available";
+        return state.packs[opts.langs[0] ?? ""] ?? "unavailable";
+      }
+      static async install(opts: { langs: string[]; processLocally: boolean }) {
+        if (!opts.processLocally) throw new Error("Expected processLocally: true");
+        const lang = opts.langs[0] ?? "";
+        if (sessionStorage.getItem("failInstall") === "1") return false;
+        state.packs[lang] = "available";
+        return true;
+      }
+      start() {
+        state.calls.push({ lang: this.lang, local: this.processLocally });
+        if (this.processLocally && sessionStorage.getItem("evict") === "1") {
+          sessionStorage.removeItem("evict");
+          state.packs[this.lang] = "downloadable";
+          this.onerror?.({ error: "language-not-supported" });
+          return;
+        }
+        this.onresult?.({ results: [{ 0: { transcript: "show dosa" }, isFinal: true }] });
+        this.onend?.();
+      }
+      abort() {}
+      stop() {}
+    }
+    (window as Window & { __voiceState?: typeof state }).__voiceState = state;
+    Object.defineProperty(window, "SpeechRecognition", { value: LocalEngine, configurable: true });
+  });
+  await page.reload();
+  await expect(input).toBeEnabled();
+  const installBtn = page.getByRole("button", { name: "Faster on-device" });
+
+  // Downloadable en-IN stays immediately usable via cloud fallback with opt-in button.
+  await expect(installBtn).toBeVisible();
+  await expect(page.getByText(/browser vendor/i)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("show dosa");
+  await input.fill("");
+
+  // Failed install keeps cloud fallback working cleanly.
+  await page.evaluate(() => sessionStorage.setItem("failInstall", "1"));
+  await installBtn.click();
+  await expect(page.getByText(/Couldn’t enable on-device voice/)).toBeVisible();
+  await expect(installBtn).toBeVisible();
+
+  // Successful install switches en-IN to on-device immediately on next click.
+  await page.evaluate(() => sessionStorage.removeItem("failInstall"));
+  await installBtn.click();
+  await expect(page.getByText(/On-device voice ready/)).toBeVisible();
+  await expect(page.getByText(/Stays on device/)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("show dosa");
+  await input.fill("");
+
+  // Runtime pack eviction never silently downgrades to cloud speech.
+  await page.evaluate(() => sessionStorage.setItem("evict", "1"));
+  await mic.click();
+  await expect(page.getByText(/On-device voice unavailable/)).toBeVisible();
+  await expect(input).toHaveValue("");
+  await expect(installBtn).toBeVisible();
+
+  // Pre-installed hi-IN uses processLocally=true without needing install.
+  await langSelect.selectOption("hi-IN");
+  await expect(installBtn).toHaveCount(0);
+  await expect(page.getByText(/Stays on device/)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("show dosa");
+
+  const calls = await page.evaluate(
+    () => (window as Window & { __voiceState?: { calls: unknown[] } }).__voiceState?.calls,
+  );
+  expect(calls).toEqual([
+    { lang: "en-IN", local: false },
+    { lang: "en-IN", local: true },
+    { lang: "en-IN", local: true },
+    { lang: "hi-IN", local: true },
+  ]);
   expect(posts).toBe(0);
 });
 

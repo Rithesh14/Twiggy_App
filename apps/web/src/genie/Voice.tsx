@@ -16,7 +16,20 @@ type Listener = {
   stop?: () => void;
   abort: () => void;
 };
-type Engine = new () => Listener;
+type LocalStatus = "checking" | "available" | "downloadable" | "downloading" | "unavailable";
+type AvailabilityOptions = { langs: string[]; processLocally: boolean };
+type Engine = {
+  new (): Listener;
+  available?: (options: AvailabilityOptions) => Promise<string>;
+  install?: (options: AvailabilityOptions) => Promise<boolean>;
+};
+
+function toLocalStatus(value: string): LocalStatus {
+  if (value === "available" || value === "downloadable" || value === "downloading") {
+    return value;
+  }
+  return "unavailable";
+}
 
 function recognition(): Engine | undefined {
   const w = window as Window & { SpeechRecognition?: Engine; webkitSpeechRecognition?: Engine };
@@ -24,6 +37,15 @@ function recognition(): Engine | undefined {
   return typeof engine === "function" && typeof engine.prototype?.start === "function"
     ? engine
     : undefined;
+}
+
+function canProbeLocal(engine: Engine): engine is Engine & {
+  available: (options: AvailabilityOptions) => Promise<string>;
+} {
+  if (typeof engine.available !== "function") return false;
+  // Chromium 161 headless crashes the renderer inside native SpeechRecognition.available().
+  const native = /\[native code\]/.test(Function.prototype.toString.call(engine.available));
+  return !(native && /HeadlessChrome\//.test(navigator.userAgent));
 }
 
 function recognitionLang(language: string) {
@@ -82,6 +104,7 @@ export function useVoice({
   onDraft: (s: string) => void;
 }) {
   const [hasEngine] = useState(() => !!recognition());
+  const [localStatus, setLocalStatus] = useState<LocalStatus>("checking");
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [liveFinal, setLiveFinal] = useState("");
@@ -93,6 +116,37 @@ export function useVoice({
   const finalRef = useRef("");
   const interimRef = useRef("");
   const stopRequestedRef = useRef(false);
+  const localStatusRef = useRef<LocalStatus>("checking");
+  const localUsedRef = useRef(false);
+  const langRef = useRef(language);
+  langRef.current = language;
+
+  const updateLocalStatus = useCallback((next: LocalStatus) => {
+    localStatusRef.current = next;
+    setLocalStatus(next);
+  }, []);
+
+  // Probe local SODA packs ahead of click so start() stays synchronous inside the user gesture.
+  useEffect(() => {
+    let active = true;
+    const Engine = recognition();
+    if (!Engine || !canProbeLocal(Engine)) {
+      updateLocalStatus("unavailable");
+      return;
+    }
+    const target = recognitionLang(language);
+    updateLocalStatus("checking");
+    Engine.available({ langs: [target], processLocally: true })
+      .then((state) => {
+        if (active) updateLocalStatus(toLocalStatus(state));
+      })
+      .catch(() => {
+        if (active) updateLocalStatus("unavailable");
+      });
+    return () => {
+      active = false;
+    };
+  }, [language, updateLocalStatus]);
 
   const resetLive = useCallback(() => {
     finalRef.current = "";
@@ -211,9 +265,11 @@ export function useVoice({
     resetLive();
     const Engine = recognition();
     if (!Engine) return setNotice(unavailable);
+    const useLocal = localStatusRef.current === "available";
+    localUsedRef.current = useLocal;
     try {
       const r = new Engine();
-      if ("processLocally" in r) r.processLocally = false;
+      if ("processLocally" in r) r.processLocally = useLocal;
       r.lang = recognitionLang(language);
       r.continuous = true;
       r.interimResults = true;
@@ -254,6 +310,22 @@ export function useVoice({
           setListening(false);
           if (captured) return commit(captured);
           return setNotice(voiceError(e.error));
+        }
+        if (localUsedRef.current && e.error === "language-not-supported") {
+          // Never silently downgrade an expected on-device session to vendor cloud speech.
+          cancel();
+          updateLocalStatus("downloadable");
+          const Engine = recognition();
+          const target = recognitionLang(language);
+          Engine?.available?.({ langs: [target], processLocally: true })
+            .then((state) => {
+              if (langRef.current === language) updateLocalStatus(toLocalStatus(state));
+            })
+            .catch(() => {
+              if (langRef.current === language) updateLocalStatus("unavailable");
+            });
+          setNotice("On-device voice unavailable. Tap mic to use browser speech.");
+          return;
         }
         cancel();
         setNotice(voiceError(e.error));
@@ -324,8 +396,50 @@ export function useVoice({
     }
   }
 
+  function installLocal() {
+    const Engine = recognition();
+    if (!Engine?.install || listening || speaking || localStatusRef.current === "downloading") {
+      return;
+    }
+    const chosen = language;
+    const target = recognitionLang(chosen);
+    setNotice("");
+    updateLocalStatus("downloading");
+    // Invoke install() synchronously inside the click gesture per browser requirement.
+    Engine.install({ langs: [target], processLocally: true })
+      .then(async (installed) => {
+        if (langRef.current !== chosen) return;
+        let ready = installed;
+        if (Engine.available) {
+          try {
+            ready =
+              (await Engine.available({ langs: [target], processLocally: true })) === "available";
+          } catch {
+            ready = installed;
+          }
+        }
+        if (langRef.current !== chosen) return;
+        if (ready) {
+          updateLocalStatus("available");
+          setNotice("On-device voice ready.");
+        } else {
+          updateLocalStatus("downloadable");
+          setNotice("Couldn’t enable on-device voice. Browser speech still works.");
+        }
+      })
+      .catch((e: unknown) => {
+        if (langRef.current !== chosen) return;
+        const blocked = e instanceof Error && e.name === "NotAllowedError";
+        updateLocalStatus(blocked ? "unavailable" : "downloadable");
+        setNotice("Couldn’t enable on-device voice. Browser speech still works.");
+      });
+  }
+
   return {
     hasEngine,
+    localStatus,
+    canInstallLocal: localStatus === "downloadable" && !!recognition()?.install,
+    installLocal,
     disabled: disabled || hasDraft,
     language,
     setLanguage: (next: string) => {
@@ -420,9 +534,15 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
       ? unavailable
       : voice.disabled
         ? "Clear your draft to dictate"
-        : voice.language === "hinglish"
-          ? "Browser speech (Indian English) · Audio goes to browser vendor"
-          : "Browser speech · Audio goes to browser vendor · Edit before sending";
+        : voice.localStatus === "downloading"
+          ? "Downloading on-device voice…"
+          : voice.localStatus === "available"
+            ? voice.language === "hinglish"
+              ? "On-device speech (Indian English) · Stays on device"
+              : "On-device speech · Stays on device · Edit before sending"
+            : voice.language === "hinglish"
+              ? "Browser speech (Indian English) · Audio goes to browser vendor"
+              : "Browser speech · Audio goes to browser vendor · Edit before sending";
   return (
     <div className="voice-meta">
       <select
@@ -441,6 +561,16 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
         ·
       </span>
       <small aria-live="polite">{hint}</small>
+      {voice.canInstallLocal && !voice.listening && (
+        <button
+          type="button"
+          className="link voice-install"
+          disabled={voice.speaking}
+          onClick={voice.installLocal}
+        >
+          Faster on-device
+        </button>
+      )}
       {voice.review && (
         <button type="button" className="link voice-read" onClick={voice.toggleSpeak}>
           {voice.speaking ? "Mute" : "Read preview"}

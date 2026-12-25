@@ -805,6 +805,11 @@
 .voice-sep {
   opacity: 0.5;
 }
+.genie .voice-install {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink);
+}
 .genie .voice-read {
   margin-left: auto;
   font-size: 0.76rem;

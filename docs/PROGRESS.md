@@ -1,6 +1,6 @@
 # Project handoff
 
-**Step 6 — Final submission wrap-up · 25 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `8b3ea542e844d50a65f2d21cfdb1ab4d495a0fdf24446414b3fbaf7bb6a476cb` (live deployment `9cd7ad81-1bc1-4566-88a2-132787e03259`); `docs/mcp-tools.json` SHA-256 `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb`.
+**Step 6 — Final submission wrap-up · 25 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `bb6049d31574452b91eb979eecbba4ee87666a9d9b1dfcbe67859f0db4b0c1f8` (live deployment `80ba13ff-5d52-4032-bf13-97ef1171df8d`, adds on-device `SpeechRecognition` detection + one-click **Faster on-device** installer); `docs/mcp-tools.json` SHA-256 `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb`.
 
 - **Completed in Steps 1–5 (local + hosted):**
   - **M1 Auth & data model:** restored `Confirm email` OTP UI (`AccountPanel.tsx`, `api.ts`), aligned password rule docs, updated head assertions to `user_names` (`0005`), added RLS isolation test for `user_names`.
