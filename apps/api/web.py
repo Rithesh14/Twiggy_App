@@ -54,6 +54,10 @@ def register_web(app: FastAPI) -> None:
             },
         )
 
+    @app.api_route("/favicon.ico", methods=["GET", "HEAD"])
+    def favicon() -> Response:
+        return Response(status_code=204)
+
     @app.api_route("/assets/{filename}", methods=["GET", "HEAD"])
     def asset(filename: str, request: Request) -> Response:
         content = files.get("assets/" + filename)

@@ -143,6 +143,7 @@ def test_combined_archive_is_portable_and_reproducible(tmp_path: Path):
     assets = web / "assets"
     assets.mkdir(parents=True)
     (web / "index.html").write_text(
+        '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg/%3E">'
         '<script type="module" src="/assets/index-abcd1234.js"></script><link rel="stylesheet" href="/assets/index-abcd1234.css">'
     )
     (assets / "index-abcd1234.js").write_text("console.log(1)")
@@ -166,6 +167,8 @@ with TestClient(create_app(),base_url="http://127.0.0.1") as c:
     assert "frame-ancestors 'none'" in html.headers['content-security-policy']
     assert "script-src 'self'" in html.headers['content-security-policy']
     assert "microphone=(self)" in html.headers['permissions-policy']
+    assert 'rel="icon"' in html.text and "data:image/svg+xml" in html.text
+    assert c.get("/favicon.ico").status_code==204
     js=c.get("/assets/index-abcd1234.js")
     assert js.text=="console.log(1)" and 'immutable' in js.headers['cache-control']
     assert c.get("/assets/index-abcd1234.css").headers["content-type"].startswith("text/css")
