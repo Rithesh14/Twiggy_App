@@ -112,14 +112,38 @@ def _normalize(raw: object, mcp: bool, nested: bool = False) -> Data:
     return result
 
 
+def _check_rules(name: str, data: Data) -> None:
+    # Enforce cross-field rules in code so tool inputSchemas stay flat for Claude Code/Anthropic.
+    rules = data.get("constraints", {}) if name in {"add_to_cart", "preview_order"} else data
+    if "strict_under" in rules and "max_total" not in rules:
+        raise ValueError
+    if (
+        "min_spice_level" in rules
+        and "max_spice_level" in rules
+        and rules["min_spice_level"] > rules["max_spice_level"]
+    ):
+        raise ValueError
+    if name == "add_to_cart":
+        op = data.get("operation", "add")
+        if op == "set" and "quantity" not in data:
+            raise ValueError
+        if (op == "swap") != ("replace_dish_id" in data):
+            raise ValueError
+        if op == "remove" and (
+            "quantity" in data or "min_spice_level" in rules or "max_spice_level" in rules
+        ):
+            raise ValueError
+        if data["dish_id"] == data.get("replace_dish_id"):
+            raise ValueError
+
+
 def validate(name: str, raw: object, *, mcp: bool = False) -> Data:
     try:
         data = _normalize(raw, mcp or name == "preview_order")
         if not INPUTS[name].is_valid(data):
             raise ValueError
+        _check_rules(name, data)
         if name == "add_to_cart":
-            if data["dish_id"] == data.get("replace_dish_id"):
-                raise ValueError
             data.setdefault("operation", "add")
         if "constraints" in data:
             c = data["constraints"]

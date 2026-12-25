@@ -1,6 +1,6 @@
 # Project handoff
 
-**Step 6 — Final submission wrap-up · 25 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `bb6049d31574452b91eb979eecbba4ee87666a9d9b1dfcbe67859f0db4b0c1f8` (live deployment `80ba13ff-5d52-4032-bf13-97ef1171df8d`, adds on-device `SpeechRecognition` detection + one-click **Faster on-device** installer); `docs/mcp-tools.json` SHA-256 `f3e3fde8e5c1d39203606261599895187bb8578ac1f9e11d31dfcdcb7a8681fb`.
+**Step 6 — Final submission wrap-up · 25 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `3701b11f45d3270330c1e930cbfc3fcd865c322a35aaa5f3c54d7c5062c8d433` (live deployment `38f0a440-d419-43f7-a1a8-9b1892ac6517`, adds Claude-Code-safe flat MCP `inputSchema`s + `_check_rules()` in `wire.py`); `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
 
 - **Completed in Steps 1–5 (local + hosted):**
   - **M1 Auth & data model:** restored `Confirm email` OTP UI (`AccountPanel.tsx`, `api.ts`), aligned password rule docs, updated head assertions to `user_names` (`0005`), added RLS isolation test for `user_names`.

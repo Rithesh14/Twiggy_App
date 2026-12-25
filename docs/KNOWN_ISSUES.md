@@ -4,7 +4,7 @@
 
 Resolved since Phase 8 local baseline:
 - **Hosted HTTPS, Auth, DB & SSE:** deployed on Railway EU West (Amsterdam) + Supabase (`eu-west-1`, `twiggy_app` RLS role). Passed `release_smoke.py --exercise-orders --wait-delivery`, **34/34** M1–M5 prod checks, Auth/cookie/logout/re-login, 2-account Group orders, and `150s` SSE (`5/5` events, `0` errors).
-- **MCP Inspector interoperability:** fixed lookahead regex in `docs/mcp-tools.json` (`f3e3fde8…`); **11/11** live `@modelcontextprotocol/inspector` v2.20.0 checks passed including `ALLERGEN_CONFLICT` and `CONFIRMATION_INVALID`.
+- **MCP Inspector & Claude Code interoperability:** fixed lookahead regex (`f3e3fde8…`, **11/11** live `@modelcontextprotocol/inspector` v2.20.0 checks) and flattened `inputSchema` (`allOf`/`if`/`then`/`else` moved to `_check_rules()` in `wire.py`, digest `2c93d8cb…`) so Claude Code loads all **8/8** tools instead of dropping `search_restaurants`, `get_menu`, and `add_to_cart`.
 - **Cross-region latency:** moving Railway from `US East` to **EU West (Amsterdam)** reduced `view_cart` `2,937 → 648 ms`, `search_restaurants` `3,205 → 701 ms`, and `409` retries `10 → 0`.
 - **Live Gemini evals:** measured on `gemini-3.5-flash-lite` free tier (`19/40 → 32/40` supplied, `3/4 → 4/4` supplemental, `0` violations).
 
