@@ -180,7 +180,8 @@ const ORDER_STEPS = [
 ] as const;
 
 function DietMark({ type }: { type: string }) {
-  const kind = type === "nonveg" ? "nonveg" : type === "eggetarian" ? "egg" : "veg";
+  const kind =
+    type === "nonveg" ? "nonveg" : type === "egg" || type === "eggetarian" ? "egg" : "veg";
   return (
     <span className={`diet-mark diet-${kind}`} aria-hidden="true">
       <span />

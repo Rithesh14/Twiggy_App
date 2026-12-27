@@ -441,20 +441,34 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toBeEnabled();
   const installBtn = page.getByRole("button", { name: "Faster on-device" });
 
-  // Downloadable en-IN stays immediately usable via cloud fallback with opt-in button.
-  await expect(installBtn).toBeVisible();
-  await expect(page.getByText(/browser vendor/i)).toBeVisible();
+  // Downloadable Hinglish (en-IN) stays on cloud speech without nudging an offline downgrade.
+  await expect(installBtn).toHaveCount(0);
+  await expect(page.getByText(/better for Hinglish/i)).toBeVisible();
   await mic.click();
   await expect(input).toHaveValue("show dosa");
   await input.fill("");
 
-  // Failed install keeps cloud fallback working cleanly.
+  // Switching to Hindi surfaces the opt-in on-device download button (hi-IN already available here).
+  await langSelect.selectOption("hi-IN");
+  await expect(installBtn).toHaveCount(0);
+  await expect(page.getByText(/Stays on device/)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("show dosa");
+  await input.fill("");
+
+  // Verify downloadable hi-IN handles failed/successful install and runtime eviction safely.
+  await page.evaluate(() => {
+    const s = (window as Window & { __voiceState?: { packs: Record<string, string> } })
+      .__voiceState;
+    if (s) s.packs["hi-IN"] = "downloadable";
+  });
+  await langSelect.selectOption("hinglish");
+  await langSelect.selectOption("hi-IN");
+  await expect(installBtn).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("failInstall", "1"));
   await installBtn.click();
   await expect(page.getByText(/Couldn’t enable on-device voice/)).toBeVisible();
   await expect(installBtn).toBeVisible();
-
-  // Successful install switches en-IN to on-device immediately on next click.
   await page.evaluate(() => sessionStorage.removeItem("failInstall"));
   await installBtn.click();
   await expect(page.getByText(/On-device voice ready/)).toBeVisible();
@@ -462,29 +476,40 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await mic.click();
   await expect(input).toHaveValue("show dosa");
   await input.fill("");
-
-  // Runtime pack eviction never silently downgrades to cloud speech.
   await page.evaluate(() => sessionStorage.setItem("evict", "1"));
   await mic.click();
   await expect(page.getByText(/On-device voice unavailable/)).toBeVisible();
   await expect(input).toHaveValue("");
   await expect(installBtn).toBeVisible();
 
-  // Pre-installed hi-IN uses processLocally=true without needing install.
+  // Even when en-IN local pack is installed, Hinglish defaults to cloud speech; on-device is opt-in.
+  await page.evaluate(() => {
+    const s = (window as Window & { __voiceState?: { packs: Record<string, string> } })
+      .__voiceState;
+    if (s) s.packs["en-IN"] = "available";
+  });
   await langSelect.selectOption("hi-IN");
-  await expect(installBtn).toHaveCount(0);
-  await expect(page.getByText(/Stays on device/)).toBeVisible();
+  await langSelect.selectOption("hinglish");
+  await expect(page.getByRole("button", { name: "Use on-device" })).toBeVisible();
   await mic.click();
   await expect(input).toHaveValue("show dosa");
+  await input.fill("");
+  await page.getByRole("button", { name: "Use on-device" }).click();
+  await expect(page.getByRole("button", { name: "Use browser speech" })).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("show dosa");
+  await input.fill("");
 
   const calls = await page.evaluate(
     () => (window as Window & { __voiceState?: { calls: unknown[] } }).__voiceState?.calls,
   );
   expect(calls).toEqual([
     { lang: "en-IN", local: false },
-    { lang: "en-IN", local: true },
-    { lang: "en-IN", local: true },
     { lang: "hi-IN", local: true },
+    { lang: "hi-IN", local: true },
+    { lang: "hi-IN", local: true },
+    { lang: "en-IN", local: false },
+    { lang: "en-IN", local: true },
   ]);
   expect(posts).toBe(0);
 });

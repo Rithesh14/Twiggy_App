@@ -106,6 +106,8 @@ export function useVoice({
 }) {
   const [hasEngine] = useState(() => !!recognition());
   const [localStatus, setLocalStatus] = useState<LocalStatus>("checking");
+  // Default Hinglish to browser cloud speech: Chrome's compact offline en-IN pack drops Hindi words.
+  const [preferLocal, setPreferLocal] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [liveFinal, setLiveFinal] = useState("");
@@ -121,6 +123,9 @@ export function useVoice({
   const localUsedRef = useRef(false);
   const langRef = useRef(language);
   langRef.current = language;
+  const allowLocal = language === "hi-IN" || !!preferLocal[language];
+  const allowLocalRef = useRef(allowLocal);
+  allowLocalRef.current = allowLocal;
 
   const updateLocalStatus = useCallback((next: LocalStatus) => {
     localStatusRef.current = next;
@@ -266,7 +271,7 @@ export function useVoice({
     resetLive();
     const Engine = recognition();
     if (!Engine) return setNotice(unavailable);
-    const useLocal = localStatusRef.current === "available";
+    const useLocal = allowLocalRef.current && localStatusRef.current === "available";
     localUsedRef.current = useLocal;
     try {
       const r = new Engine();
@@ -422,6 +427,7 @@ export function useVoice({
         if (langRef.current !== chosen) return;
         if (ready) {
           updateLocalStatus("available");
+          setPreferLocal((prev) => ({ ...prev, [chosen]: true }));
           setNotice("On-device voice ready.");
         } else {
           updateLocalStatus("downloadable");
@@ -439,7 +445,15 @@ export function useVoice({
   return {
     hasEngine,
     localStatus,
-    canInstallLocal: localStatus === "downloadable" && !!recognition()?.install,
+    usingLocal: allowLocal && localStatus === "available",
+    canToggleLocal: language === "hinglish" && localStatus === "available",
+    toggleLocal: () => {
+      cancel();
+      setNotice("");
+      setPreferLocal((prev) => ({ ...prev, [language]: !prev[language] }));
+    },
+    canInstallLocal:
+      language === "hi-IN" && localStatus === "downloadable" && !!recognition()?.install,
     installLocal,
     disabled: disabled || hasDraft,
     language,
@@ -464,7 +478,7 @@ export function useVoice({
 export function VoiceStatus({ voice }: { voice: VoiceController }) {
   if (voice.listening) {
     const hasWords = !!(voice.liveFinal || voice.liveInterim);
-    const modeLabel = voice.localStatus === "available" ? "On-device listening" : "Listening";
+    const modeLabel = voice.usingLocal ? "On-device listening" : "Listening";
     return (
       <div className="voice-live" data-mode="listening">
         <button
@@ -570,12 +584,12 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
         ? "Clear your draft to dictate"
         : voice.localStatus === "downloading"
           ? "Downloading on-device voice…"
-          : voice.localStatus === "available"
+          : voice.usingLocal
             ? voice.language === "hinglish"
-              ? "On-device speech (English / Hinglish) · Stays on device"
+              ? "On-device speech (Hinglish) · May miss Hindi words"
               : "On-device speech (हिन्दी Devanagari) · Stays on device"
             : voice.language === "hinglish"
-              ? "Browser speech (English / Hinglish) · Audio goes to browser vendor"
+              ? "Browser speech (better for Hinglish) · Audio goes to browser vendor"
               : "Browser speech (हिन्दी Devanagari) · Audio goes to browser vendor";
   return (
     <div className="voice-meta">
@@ -592,6 +606,16 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
         ·
       </span>
       <small aria-live="polite">{hint}</small>
+      {voice.canToggleLocal && !voice.listening && (
+        <button
+          type="button"
+          className="link voice-install"
+          disabled={voice.speaking}
+          onClick={voice.toggleLocal}
+        >
+          {voice.usingLocal ? "Use browser speech" : "Use on-device"}
+        </button>
+      )}
       {voice.canInstallLocal && !voice.listening && (
         <button
           type="button"
