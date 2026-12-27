@@ -267,6 +267,9 @@ test("independent accounts share contributions and the owner reviews changes", a
   await expect(panel.getByText(/Original ETA .* min .* prep .* travel/)).toBeVisible();
   const orderId = (await panel.locator(".review").innerText()).match(/[a-f0-9-]{36}/i)?.[0];
   expect(orderId).toBeTruthy();
+  const chatSnap = await (await page.request.get("/api/chat")).json();
+  expect(chatSnap.recent).toContain(orderId);
+  expect(chatSnap.orders[orderId as string]).toMatchObject({ order_id: orderId, status: "PLACED" });
   const cancel = await page.request.post("/api/orders/cancel", {
     headers: { Origin: new URL(page.url()).origin },
     data: { order_id: orderId },
@@ -365,7 +368,7 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   // No package-download gate for Hindi or Hinglish.
   await langSelect.selectOption("hi-IN");
   await expect(page.getByText(/language pack/i)).toHaveCount(0);
-  await expect(page.getByText(/browser vendor/i)).toBeVisible();
+  await expect(page.getByText(/Browser \+ Gemini/i)).toBeVisible();
   await expect(mic).toBeEnabled();
 
   // Automatic onend with unfinalized partial speech never fills the draft.

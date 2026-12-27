@@ -19,6 +19,7 @@ from .auth import Denied
 from .availability import minute_ist
 from .config import Settings
 from .db.identity import IdentityStore
+from .db.orders import recent_orders
 from .db.threads import Threads
 from .delegation import Delegations
 from .genie.agent import run_agent
@@ -26,6 +27,7 @@ from .genie.client import Data, Offline, Tools
 from .genie.controller import Controller, Reply, Turn, closed_menu, present, require
 from .genie.hinglish import SIGNAL, localize
 from .genie.language import Google
+from .logs import log
 
 _VOICE_MIMES = frozenset({"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"})
 _MAX_VOICE_BODY = 1_100_000
@@ -101,9 +103,13 @@ def register_chat(
             raise Denied(400, "INVALID_REQUEST")
         try:
             text = await asyncio.wait_for(
-                google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=10
+                google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=8
             )
-        except (httpx.HTTPError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
+        except httpx.HTTPStatusError as exc:
+            log("warn", "voice_transcribe_failed", status=exc.response.status_code)
+            return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
+        except (httpx.HTTPError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as exc:
+            log("warn", "voice_transcribe_failed", reason=type(exc).__name__)
             return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
         if not text:
             return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
@@ -117,13 +123,15 @@ def register_chat(
         tools = Tools(settings.port, grants, actor, session, uuid4(), lambda _: None)
         try:
             cart = require(await tools.call("view_cart", {}))["cart"]
-            for key, previous in state.get("orders", {}).items():
-                if previous["status"] in {"DELIVERED", "CANCELLED"}:
-                    continue
-                order = require(await tools.call("track_order", {"order_id": key}))["order"]
-                state["orders"][key] = order
-                if state.get("order") and state["order"].get("order_id") == key:
-                    state["order"] = order
+            latest = await run(recent_orders, store.engine, actor, 5)
+            if latest:
+                recent_ids = [o["order_id"] for o in latest]
+                state["recent"] = recent_ids
+                state["orders"] = {o["order_id"]: o for o in latest}
+                state["order"] = latest[0]
+            else:
+                state.pop("recent", None)
+                state.pop("orders", None)
             # Never combine a prior conversation revision with a new cart committed
             # by an in-flight turn in a different tab.
             current, _ = await run(repo.snapshot, actor)

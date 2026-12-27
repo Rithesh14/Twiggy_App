@@ -113,25 +113,31 @@ class Google:
             "(for example: 'Hi can I have a can of Coke aur kuch hai kya', 'dosa dikha do'). "
             "Do not answer, translate, or add commentary. Output only the spoken transcript."
         )
-        data = await self.generate(
-            {
-                "systemInstruction": {"parts": [{"text": instruction}]},
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [
-                            {"text": "Transcribe this audio clip verbatim."},
-                            {"inlineData": {"mimeType": mime_type, "data": audio_b64}},
-                        ],
-                    }
-                ],
-                "generationConfig": {
-                    "maxOutputTokens": 256,
-                    "temperature": 0,
-                    "thinkingConfig": {"thinkingLevel": "minimal"},
-                },
-            }
-        )
+        payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": instruction}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": "Transcribe this audio clip verbatim."},
+                        {"inlineData": {"mimeType": mime_type, "data": audio_b64}},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "maxOutputTokens": 256,
+                "temperature": 0,
+                "thinkingConfig": {"thinkingLevel": "minimal"},
+            },
+        }
+        try:
+            data = await self.generate(payload)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 400:
+                raise
+            # Older Gemini models reject "minimal"; fall back once to proven "low".
+            payload["generationConfig"]["thinkingConfig"]["thinkingLevel"] = "low"
+            data = await self.generate(payload)
         candidates = data.get("candidates")
         if not isinstance(candidates, list) or not candidates:
             return ""

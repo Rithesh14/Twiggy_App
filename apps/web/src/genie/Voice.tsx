@@ -99,14 +99,18 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-async function transcribeClip(blob: Blob, language: string): Promise<string | null> {
+async function transcribeClip(
+  blob: Blob,
+  language: string,
+  signal: AbortSignal,
+): Promise<string | null> {
   try {
     const audio_b64 = await blobToBase64(blob);
-    if (!audio_b64 || audio_b64.length > 1_000_000) return null;
+    if (!audio_b64 || audio_b64.length > 1_000_000 || signal.aborted) return null;
     const response = await fetch("/api/voice/transcribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(7000),
+      signal,
       body: JSON.stringify({
         audio_b64,
         mime_type: blob.type || "audio/webm",
@@ -198,55 +202,7 @@ export function useVoice({
   const chunksRef = useRef<Blob[]>([]);
   const mimeRef = useRef("audio/webm");
   const refineGenRef = useRef(0);
-  const previewTimerRef = useRef<number | undefined>(undefined);
-  const previewGenRef = useRef(0);
-  const previewTextRef = useRef("");
-  const previewCountRef = useRef(0);
-  const previewDoneCountRef = useRef(0);
-
-  const stopPreviewLoop = useCallback(() => {
-    previewGenRef.current++;
-    clearTimeout(previewTimerRef.current);
-    previewTimerRef.current = undefined;
-    previewTextRef.current = "";
-    previewCountRef.current = 0;
-    previewDoneCountRef.current = 0;
-  }, []);
-
-  const schedulePreview = useCallback((expected: Listener, delayMs: number) => {
-    const gen = previewGenRef.current;
-    clearTimeout(previewTimerRef.current);
-    previewTimerRef.current = window.setTimeout(() => {
-      if (current.current !== expected || previewGenRef.current !== gen) return;
-      const rec = recorderRef.current;
-      const count = chunksRef.current.length;
-      if (rec?.state !== "recording" || count <= previewCountRef.current) {
-        schedulePreview(expected, 750);
-        return;
-      }
-      const blob = new Blob(chunksRef.current, { type: mimeRef.current });
-      if (blob.size < 256 || blob.size > MAX_AUDIO_BYTES) {
-        schedulePreview(expected, 750);
-        return;
-      }
-      previewCountRef.current = count;
-      const languageSnapshot = langRef.current;
-      void transcribeClip(blob, languageSnapshot).then((refined) => {
-        if (current.current !== expected || previewGenRef.current !== gen) return;
-        if (refined) {
-          const formatted = formatTranscript(languageSnapshot, refined);
-          previewTextRef.current = formatted;
-          previewDoneCountRef.current = count;
-          finalRef.current = formatted;
-          interimRef.current = "";
-          setLiveFinal(formatted);
-          setLiveInterim("");
-          setSpeechTick((n) => n + 1);
-        }
-        schedulePreview(expected, 900);
-      });
-    }, delayMs);
-  }, []);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
 
   const discardRecorder = useCallback(() => {
     const rec = recorderRef.current;
@@ -277,70 +233,64 @@ export function useVoice({
     void ctx?.close?.().catch(() => {});
   }, []);
 
-  const startAudioMeter = useCallback(
-    (expected: Listener, recordAudio: boolean) => {
-      if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") return;
-      navigator.mediaDevices
-        .getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        })
-        .then((stream) => {
-          if (current.current !== expected) {
-            for (const track of stream.getTracks()) track.stop();
-            return;
+  const startAudioMeter = useCallback((expected: Listener, recordAudio: boolean) => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") return;
+    navigator.mediaDevices
+      .getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
+      .then((stream) => {
+        if (current.current !== expected) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        audioStreamRef.current = stream;
+        if (recordAudio && typeof MediaRecorder !== "undefined") {
+          try {
+            const mime = pickRecorderMime();
+            const rec = mime
+              ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 16000 })
+              : new MediaRecorder(stream);
+            mimeRef.current = rec.mimeType || mime || "audio/webm";
+            chunksRef.current = [];
+            rec.ondataavailable = (event) => {
+              if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
+            };
+            // Plain start() without timeslice produces one complete valid WebM container on stop.
+            rec.start();
+            recorderRef.current = rec;
+          } catch {
+            // Best-effort Gemini refinement; browser SpeechRecognition stays active.
           }
-          audioStreamRef.current = stream;
-          if (recordAudio && typeof MediaRecorder !== "undefined") {
-            try {
-              const mime = pickRecorderMime();
-              const rec = mime
-                ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 16000 })
-                : new MediaRecorder(stream);
-              mimeRef.current = rec.mimeType || mime || "audio/webm";
-              chunksRef.current = [];
-              rec.ondataavailable = (event) => {
-                if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
-              };
-              rec.start(250);
-              recorderRef.current = rec;
-              previewTextRef.current = "";
-              previewCountRef.current = 0;
-              previewDoneCountRef.current = 0;
-              schedulePreview(expected, 1200);
-            } catch {
-              // Best-effort Gemini refinement; browser SpeechRecognition stays active.
-            }
+        }
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+        void ctx.resume?.();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.5;
+        source.connect(analyser);
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (current.current !== expected) return;
+          analyser.getByteTimeDomainData(bins);
+          let sum = 0;
+          for (let i = 0; i < bins.length; i++) {
+            const v = ((bins[i] ?? 128) - 128) / 128;
+            sum += v * v;
           }
-          const ctx = new AudioContext();
-          audioCtxRef.current = ctx;
-          void ctx.resume?.();
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.5;
-          source.connect(analyser);
-          const bins = new Uint8Array(analyser.frequencyBinCount);
-          const tick = () => {
-            if (current.current !== expected) return;
-            analyser.getByteTimeDomainData(bins);
-            let sum = 0;
-            for (let i = 0; i < bins.length; i++) {
-              const v = ((bins[i] ?? 128) - 128) / 128;
-              sum += v * v;
-            }
-            const rms = Math.sqrt(sum / bins.length);
-            // Quiet room (~0.015) -> 0, normal voice (~0.12-0.25) -> 0.65-1.0.
-            audioLevelRef.current = Math.max(0, Math.min(1, (rms - 0.015) * 6.8));
-            levelRafRef.current = requestAnimationFrame(tick);
-          };
+          const rms = Math.sqrt(sum / bins.length);
+          // Quiet room (~0.015) -> 0, normal voice (~0.12-0.25) -> 0.65-1.0.
+          audioLevelRef.current = Math.max(0, Math.min(1, (rms - 0.015) * 6.8));
           levelRafRef.current = requestAnimationFrame(tick);
-        })
-        .catch(() => {
-          // Best-effort orb amplitude and audio refinement; SpeechRecognition reports real mic errors.
-        });
-    },
-    [schedulePreview],
-  );
+        };
+        levelRafRef.current = requestAnimationFrame(tick);
+      })
+      .catch(() => {
+        // Best-effort orb amplitude and audio refinement; SpeechRecognition reports real mic errors.
+      });
+  }, []);
 
   const updateLocalStatus = useCallback((next: LocalStatus) => {
     localStatusRef.current = next;
@@ -390,13 +340,9 @@ export function useVoice({
 
   const finishCapture = useCallback(
     (fallback: string, allowRefine: boolean) => {
-      const doneChunks = previewDoneCountRef.current;
-      const doneText = previewTextRef.current;
-      const currentChunks = chunksRef.current.length;
-      stopPreviewLoop();
       const rec = recorderRef.current;
       recorderRef.current = null;
-      if (!rec || !allowRefine || (doneChunks > 0 && currentChunks === doneChunks && doneText)) {
+      if (!rec || !allowRefine) {
         chunksRef.current = [];
         if (rec && rec.state !== "inactive") {
           rec.ondataavailable = null;
@@ -410,7 +356,7 @@ export function useVoice({
         stopAudioMeter();
         resetLive();
         setListening(false);
-        commit(doneChunks > 0 && currentChunks === doneChunks && doneText ? doneText : fallback);
+        commit(fallback);
         return;
       }
 
@@ -434,7 +380,13 @@ export function useVoice({
           commit(fallback);
           return;
         }
-        void transcribeClip(blob, languageSnapshot).then((refined) => {
+        transcribeAbortRef.current?.abort();
+        const controller = new AbortController();
+        transcribeAbortRef.current = controller;
+        const timeout = window.setTimeout(() => controller.abort(), 6000);
+        void transcribeClip(blob, languageSnapshot, controller.signal).then((refined) => {
+          clearTimeout(timeout);
+          if (transcribeAbortRef.current === controller) transcribeAbortRef.current = null;
           if (gen !== refineGenRef.current) return;
           setRefining(false);
           resetLive();
@@ -445,7 +397,7 @@ export function useVoice({
         finalize();
         return;
       }
-      const flushTimer = window.setTimeout(finalize, 250);
+      const flushTimer = window.setTimeout(finalize, 300);
       rec.onstop = () => {
         clearTimeout(flushTimer);
         finalize();
@@ -457,14 +409,15 @@ export function useVoice({
         finalize();
       }
     },
-    [commit, resetLive, stopAudioMeter, stopPreviewLoop],
+    [commit, resetLive, stopAudioMeter],
   );
 
   const cancel = useCallback(() => {
     const listener = current.current;
     current.current = null;
     refineGenRef.current++;
-    stopPreviewLoop();
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
     clearTimeout(timer.current);
     discardRecorder();
     stopAudioMeter();
@@ -476,7 +429,7 @@ export function useVoice({
     }
     setRefining(false);
     setListening(false);
-  }, [discardRecorder, resetLive, stopAudioMeter, stopPreviewLoop]);
+  }, [discardRecorder, resetLive, stopAudioMeter]);
 
   const stop = useCallback(() => {
     const r = current.current;
@@ -576,12 +529,6 @@ export function useVoice({
       const finals = new Map<number, string>();
       r.onresult = (e) => {
         if (current.current !== r) return;
-        // Once Gemini has streamed a bilingual Hinglish preview, don't let en-IN overwrite it
-        // by dropping Hindi clauses.
-        if (previewTextRef.current) {
-          setSpeechTick((n) => n + 1);
-          return;
-        }
         let interim = "";
         for (let i = 0; i < e.results.length; i++) {
           const part = e.results[i];
@@ -835,20 +782,17 @@ export function VoiceStatus({ voice }: { voice: VoiceController }) {
     );
   }
   if (voice.refining) {
-    const draft = composeText(voice.liveFinal, voice.liveInterim);
     return (
       <div className="voice-live" data-mode="refining">
         <SignalOrb state="thinking" size="lg" speechActive />
         <div className="voice-live-copy">
           <div className="spread voice-live-head">
-            <small className="voice-live-label">Refining transcript…</small>
+            <small className="voice-live-label">Finalizing transcript…</small>
             <button type="button" className="link voice-cancel" onClick={voice.cancel}>
               Cancel
             </button>
           </div>
-          <p className="voice-stream voice-interim">
-            {draft || "Transcribing Hinglish accurately…"}
-          </p>
+          <p className="voice-stream voice-interim">Transcribing Hinglish cleanly…</p>
         </div>
       </div>
     );
@@ -926,11 +870,11 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
           ? "Downloading on-device voice…"
           : voice.usingLocal
             ? voice.language === "hinglish"
-              ? "On-device English/Hinglish · May miss Hindi words"
-              : "On-device speech (हिन्दी Devanagari) · Stays on device"
+              ? "On-device Hinglish · Stays on device"
+              : "On-device Hindi · Stays on device"
             : voice.language === "hinglish"
-              ? "Smart Hinglish · Audio goes to browser vendor & Gemini"
-              : "Smart Hindi (हिन्दी Devanagari) · Audio goes to browser vendor & Gemini";
+              ? "Smart Hinglish · Browser + Gemini"
+              : "Smart Hindi · Browser + Gemini";
   return (
     <div className="voice-meta">
       <select
@@ -945,7 +889,16 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
       <span className="voice-sep" aria-hidden="true">
         ·
       </span>
-      <small aria-live="polite">{hint}</small>
+      <small
+        aria-live="polite"
+        title={
+          voice.usingLocal
+            ? "Audio stays on this device."
+            : "Audio goes to your browser speech vendor and Google Gemini."
+        }
+      >
+        {hint}
+      </small>
       {voice.canToggleLocal && !voice.listening && (
         <button
           type="button"

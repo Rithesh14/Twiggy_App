@@ -74,6 +74,47 @@ def receipt_estimate(engine: Engine, actor: UUID, order_id: UUID) -> dict[str, i
     return result
 
 
+def recent_orders(engine: Engine, actor: UUID, limit: int = 5) -> list[Data]:
+    """Return the owner's latest personal and group orders, advancing due statuses."""
+    with engine.begin() as db:
+        bind_actor(db, actor)
+        ids = list(
+            db.scalars(
+                select(orders.c.id)
+                .where(orders.c.user_id == actor)
+                .order_by(orders.c.placed_at.desc(), orders.c.id.desc())
+                .limit(limit)
+            ).all()
+        )
+        if not ids:
+            return []
+        rows = (
+            db.execute(
+                select(orders)
+                .where(orders.c.user_id == actor, orders.c.id.in_(ids))
+                .order_by(orders.c.placed_at.desc(), orders.c.id.desc())
+            )
+            .mappings()
+            .all()
+        )
+        touched = False
+        for row in rows:
+            if row["status"] not in {"DELIVERED", "CANCELLED"}:
+                db.execute(text("select twiggy.touch_order(:id,false)"), {"id": row["id"]})
+                touched = True
+        if touched:
+            rows = (
+                db.execute(
+                    select(orders)
+                    .where(orders.c.user_id == actor, orders.c.id.in_(ids))
+                    .order_by(orders.c.placed_at.desc(), orders.c.id.desc())
+                )
+                .mappings()
+                .all()
+            )
+        return [summary(dict(row)) for row in rows]
+
+
 def summary(row: Data) -> Data:
     status = row["status"]
     return {

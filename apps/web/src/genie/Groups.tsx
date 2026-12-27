@@ -305,6 +305,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
       if ("order" in result) {
         setOrder(result.order);
         setRoom(undefined);
+        window.dispatchEvent(new Event("twiggy-group-order"));
       } else {
         setQuote(result);
         setNotice("Above ₹2,000. Check again and confirm a second time.");

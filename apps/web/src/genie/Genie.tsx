@@ -361,12 +361,17 @@ export function Genie({
       }
       if (restart || deferred) void load();
     };
+    const onGroupOrder = () => {
+      void load();
+    };
+    window.addEventListener("twiggy-group-order", onGroupOrder);
     void load();
     return () => {
       clearTimeout(pending);
       controller.abort();
       source?.close();
       inflight.current?.abort();
+      window.removeEventListener("twiggy-group-order", onGroupOrder);
     };
   }, []);
 
