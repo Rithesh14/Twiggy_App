@@ -104,29 +104,32 @@ class Google:
         # Only the user's explicit voice clip crosses this boundary. Never include chat,
         # catalogue text, profile details, or identifiers.
         instruction = (
-            "Transcribe this food-ordering voice clip verbatim in Hindi Devanagari script "
-            "(keeping English dish names natural if spoken). Do not answer, explain, or add "
-            "punctuation commentary. Output only the spoken transcript."
+            "Transcribe the spoken words in this food-ordering audio clip verbatim in Hindi "
+            "Devanagari script (keep English dish names natural if spoken). If the audio is "
+            "silent, noise-only, or unintelligible, return an empty string. Never repeat words "
+            "or invent phrases that were not spoken. Output only the transcript."
             if language == "hi-IN"
-            else "Transcribe this food-ordering voice clip verbatim using Roman letters only. "
-            "Keep English words in English and write Hindi words in natural Roman Hinglish "
-            "(for example: 'Hi can I have a can of Coke aur kuch hai kya', 'dosa dikha do'). "
-            "Do not answer, translate, or add commentary. Output only the spoken transcript."
+            else "Transcribe the spoken words in this food-ordering audio clip verbatim using "
+            "Roman letters only. Keep English words in English and write Hindi words in natural "
+            "Roman Hinglish (e.g. 'kya hai', 'dikha do', 'chahiye'). If the audio is silent, "
+            "noise-only, or unintelligible, return an empty string. Never repeat words or invent "
+            "phrases that were not spoken. Output only the transcript."
         )
+        # Omit temperature so Gemini 3 models keep their recommended default (1.0),
+        # preventing greedy repetition loops during transcription.
         payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": instruction}]},
             "contents": [
                 {
                     "role": "user",
                     "parts": [
-                        {"text": "Transcribe this audio clip verbatim."},
                         {"inlineData": {"mimeType": mime_type, "data": audio_b64}},
+                        {"text": "Transcribe the speech verbatim."},
                     ],
                 }
             ],
             "generationConfig": {
                 "maxOutputTokens": 256,
-                "temperature": 0,
                 "thinkingConfig": {"thinkingLevel": "minimal"},
             },
         }

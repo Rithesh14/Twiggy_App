@@ -526,6 +526,115 @@ test("single mic button streams, prefers on-device speech and commits on hung st
     { lang: "hi-IN", local: false },
   ]);
   expect(posts).toBe(0);
+
+  // Open a fresh tab in the same signed-in context (no extra signup toward the 10/min cap)
+  // to verify single-stream server-voice WAV mode without starting SpeechRecognition.
+  const serverPage = await page.context().newPage();
+  await serverPage.addInitScript(() => {
+    class ForbiddenRecognition {
+      start() {
+        throw new Error("SpeechRecognition must not start in serverVoice mode");
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", {
+      value: ForbiddenRecognition,
+      configurable: true,
+    });
+    const fakeTrack = { stop: () => sessionStorage.setItem("trackStopped", "1") };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => ({ getTracks: () => [fakeTrack] }),
+      },
+      configurable: true,
+    });
+    const state: { cb: ((e: unknown) => void) | null } = { cb: null };
+    (window as Window & { __emitWav?: () => void }).__emitWav = () => {
+      const samples = new Float32Array(8000);
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = 0.25 * Math.sin((2 * Math.PI * 440 * i) / 16000);
+      }
+      state.cb?.({ inputBuffer: { getChannelData: () => samples } });
+    };
+    class FakeAudioContext {
+      sampleRate = 16000;
+      destination = {};
+      async resume() {}
+      async close() {}
+      createMediaStreamSource() {
+        return { connect: () => {}, disconnect: () => {} };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 256,
+          smoothingTimeConstant: 0.5,
+          frequencyBinCount: 128,
+          getByteTimeDomainData: (arr: Uint8Array) => arr.fill(128),
+        };
+      }
+      createGain() {
+        return { gain: { value: 0 }, connect: () => {}, disconnect: () => {} };
+      }
+      createScriptProcessor() {
+        return {
+          set onaudioprocess(fn: ((e: unknown) => void) | null) {
+            state.cb = fn;
+          },
+          get onaudioprocess() {
+            return state.cb;
+          },
+          connect: () => {},
+          disconnect: () => {},
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", { value: FakeAudioContext, configurable: true });
+  });
+  await serverPage.route("**/api/chat", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, search_mode: "google" } });
+  });
+  let seenMime = "";
+  let seenRiff = false;
+  let transcribeCount = 0;
+  await serverPage.route("**/api/voice/transcribe", async (route) => {
+    transcribeCount++;
+    const body = route.request().postDataJSON() as { audio_b64: string; mime_type: string };
+    seenMime = body.mime_type;
+    seenRiff = Buffer.from(body.audio_b64, "base64").subarray(0, 4).toString("ascii") === "RIFF";
+    if (transcribeCount === 1) {
+      await route.fulfill({ json: { ok: true, text: "khane ke liye kuch hai kya" } });
+    } else {
+      await route.fulfill({ json: { ok: false, reason: "empty" } });
+    }
+  });
+  await serverPage.goto("/");
+  const serverInput = serverPage.getByLabel("Message Genie");
+  await expect(serverInput).toBeEnabled();
+  await expect(serverPage.getByText(/Smart Hinglish · Gemini voice/)).toBeVisible();
+  const serverMic = serverPage.getByRole("button", { name: "Start voice input" });
+  await serverMic.click();
+  await expect(serverPage.getByText(/Recording · 0:/)).toBeVisible();
+  await serverPage.evaluate(() => (window as Window & { __emitWav?: () => void }).__emitWav?.());
+  await serverPage.getByRole("button", { name: "Stop listening" }).click();
+  await expect(serverInput).toHaveValue("khane ke liye kuch hai kya");
+  expect(seenMime).toBe("audio/wav");
+  expect(seenRiff).toBe(true);
+  expect(await serverPage.evaluate(() => sessionStorage.getItem("trackStopped"))).toBe("1");
+
+  // Empty response shows an honest notice without inserting garbage text.
+  await serverInput.fill("");
+  await serverMic.click();
+  await expect(serverPage.getByText(/Recording · 0:/)).toBeVisible();
+  await serverPage.evaluate(() => (window as Window & { __emitWav?: () => void }).__emitWav?.());
+  await serverPage.getByRole("button", { name: "Stop listening" }).click();
+  await expect(serverPage.getByText(/No speech detected/)).toBeVisible();
+  await expect(serverInput).toHaveValue("");
+  expect(transcribeCount).toBe(2);
+  await serverPage.close();
 });
 
 test("a rejected session returns to sign-in and removes the private chat", async ({ page }) => {

@@ -11,6 +11,7 @@ _ROUTES = {
     "/api/restaurants/{restaurant_id}/menu",
     "/api/cart",
     "/api/chat",
+    "/api/voice/transcribe",
     "/api/groups",
     "/api/memory",
     "/api/events",

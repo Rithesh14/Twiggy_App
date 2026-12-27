@@ -540,6 +540,7 @@ export function Genie({
     onLanguage: setSpeechLanguage,
     disabled: !chat || disabled,
     hasDraft: !!draft,
+    serverVoice: chat?.search_mode === "google",
     onDraft: (text) => {
       draftRevision.current = chat?.revision;
       draftCartVersion.current = chat?.cart.version;

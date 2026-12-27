@@ -101,9 +101,10 @@ def register_chat(
         clean_mime = clip.mime_type.split(";", 1)[0].strip().lower()
         if clean_mime not in _VOICE_MIMES or not 256 <= len(audio) <= 750_000:
             raise Denied(400, "INVALID_REQUEST")
+        started = asyncio.get_running_loop().time()
         try:
             text = await asyncio.wait_for(
-                google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=8
+                google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=10
             )
         except httpx.HTTPStatusError as exc:
             log("warn", "voice_transcribe_failed", status=exc.response.status_code)
@@ -111,8 +112,21 @@ def register_chat(
         except (httpx.HTTPError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as exc:
             log("warn", "voice_transcribe_failed", reason=type(exc).__name__)
             return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
+        ms = round((asyncio.get_running_loop().time() - started) * 1000)
+        log(
+            "info",
+            "voice_transcribe",
+            status="ok" if text else "empty",
+            ms=ms,
+            audio_bytes=len(audio),
+            mime=clean_mime,
+            language=clip.language,
+            model=google.model,
+        )
         if not text:
-            return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"ok": False, "reason": "empty"}, headers={"Cache-Control": "no-store"}
+            )
         return JSONResponse({"ok": True, "text": text}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/chat")
