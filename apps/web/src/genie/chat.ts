@@ -1,5 +1,70 @@
-import { chatSchema, updateSchema, type Chat, type Update } from "@twiggy/contracts";
+import {
+  cartSchema,
+  chatSchema,
+  updateSchema,
+  type Cart,
+  type Chat,
+  type Update,
+} from "@twiggy/contracts";
 export type { Chat, Trace, Order, Cart, Item } from "@twiggy/contracts";
+
+const CART_ERRORS: Record<string, string> = {
+  BUDGET_EXCEEDED: "Exceeds your active budget limit.",
+  ETA_EXCEEDED: "Exceeds the delivery time limit.",
+  ALLERGEN_CONFLICT: "Contains an excluded allergen.",
+  DIET_CONFLICT: "Conflicts with your current diet.",
+  RESTAURANT_CLOSED: "This kitchen is currently closed.",
+  ITEM_UNAVAILABLE: "This item is no longer available.",
+  CART_CHANGED: "Basket changed in another tab. Refreshed latest totals.",
+  RATE_LIMITED: "Too many updates. Wait a moment and try again.",
+  AUTHENTICATION_REQUIRED: "Session expired. Sign in again.",
+  PROFILE_REQUIRED: "Save your delivery profile before editing your basket.",
+};
+
+export async function updateCart(
+  expectedVersion: number,
+  dishId: string,
+  operation: "set" | "remove",
+  quantity?: number,
+): Promise<Cart> {
+  const response = await fetch("/api/cart", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+    body: JSON.stringify({
+      dish_id: dishId,
+      operation,
+      ...(operation === "set" ? { quantity } : {}),
+      expected_version: expectedVersion,
+      request_id: crypto.randomUUID(),
+    }),
+  });
+  if (response.status === 401) {
+    window.dispatchEvent(new Event("twiggy-expired"));
+    throw new Error(CART_ERRORS.AUTHENTICATION_REQUIRED);
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const code =
+      typeof body === "object" && body !== null && "code" in body && typeof body.code === "string"
+        ? body.code
+        : typeof body === "object" &&
+            body !== null &&
+            "error" in body &&
+            typeof body.error === "string"
+          ? body.error
+          : "";
+    if (code === "CART_CHANGED") {
+      throw Object.assign(new Error(CART_ERRORS.CART_CHANGED), { code });
+    }
+    throw new Error(CART_ERRORS[code] ?? "Could not update your basket. Please try again.");
+  }
+  if (typeof body !== "object" || body === null || !("cart" in body)) {
+    throw new Error("Could not update your basket. Refresh to check your latest items.");
+  }
+  return cartSchema.parse(body.cart);
+}
 
 export const money = (amount: number) =>
   new Intl.NumberFormat("en-IN", {

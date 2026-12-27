@@ -1,7 +1,7 @@
 import { chatSchema } from "@twiggy/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { groupRequest, sameReview } from "../src/genie/groupApi.ts";
-import { timeline, sendTurn, snapshot, type Chat } from "../src/genie/chat.ts";
+import { timeline, sendTurn, snapshot, updateCart, type Chat } from "../src/genie/chat.ts";
 
 const state: Chat = {
   search_mode: "local",
@@ -161,6 +161,46 @@ test("an expired group session never consumes a response body", async () => {
   vi.stubGlobal("window", { dispatchEvent });
   vi.stubGlobal("fetch", async () => ({ status: 401, ok: false, json }));
   await expect(groupRequest({})).rejects.toThrow("SESSION_EXPIRED");
+  expect(dispatchEvent).toHaveBeenCalledOnce();
+  expect(json).not.toHaveBeenCalled();
+});
+
+test("updateCart calls PATCH /api/cart directly with version and request_id", async () => {
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) =>
+    Response.json({ ok: true, cart: { ...state.cart, version: 2, total: 544 } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const next = await updateCart(1, "D2114", "set", 2);
+  expect(next.version).toBe(2);
+  expect(next.total).toBe(544);
+  const [url, init] = fetcher.mock.calls[0] ?? [];
+  expect(url).toBe("/api/cart");
+  expect(init?.method).toBe("PATCH");
+  const payload = JSON.parse(String(init?.body));
+  expect(payload).toMatchObject({
+    dish_id: "D2114",
+    operation: "set",
+    quantity: 2,
+    expected_version: 1,
+  });
+  expect(typeof payload.request_id).toBe("string");
+});
+
+test.each([
+  [422, { ok: false, code: "BUDGET_EXCEEDED" }, /budget limit/i],
+  [409, { ok: false, code: "CART_CHANGED" }, /another tab/i],
+  [429, { error: "RATE_LIMITED" }, /too many updates/i],
+] as const)("updateCart maps %s error cleanly", async (status, body, expected) => {
+  vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+  await expect(updateCart(1, "D2114", "set", 2)).rejects.toThrow(expected);
+});
+
+test("updateCart fires expiry event on 401 without consuming body", async () => {
+  const dispatchEvent = vi.fn();
+  const json = vi.fn(async () => ({}));
+  vi.stubGlobal("window", { dispatchEvent });
+  vi.stubGlobal("fetch", async () => ({ status: 401, ok: false, json }));
+  await expect(updateCart(1, "D2114", "remove")).rejects.toThrow(/session expired/i);
   expect(dispatchEvent).toHaveBeenCalledOnce();
   expect(json).not.toHaveBeenCalled();
 });

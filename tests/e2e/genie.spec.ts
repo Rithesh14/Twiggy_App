@@ -138,17 +138,28 @@ test("a signed-in shopper can browse, edit and approve a live cart across tabs",
     timeout: 10000,
   });
   await input.fill("yes");
+  let otherChatPosts = 0;
+  other.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/api/chat")) otherChatPosts++;
+  });
   const update = other.waitForResponse(
-    (r) => r.request().method() === "POST" && r.url().endsWith("/api/chat"),
+    (r) => r.request().method() === "PATCH" && r.url().endsWith("/api/cart"),
   );
   await other.getByRole("button", { name: "Increase D2114" }).click();
   const response = await update;
   expect(response.status()).toBe(200);
+  expect(otherChatPosts).toBe(0);
   await expect(other.getByTestId("cart-total").first()).toContainText("544");
+  await expect(other.getByRole("button", { name: "Review order" })).toBeEnabled();
   await expect(page.getByTestId("cart-total").first()).toContainText("544", { timeout: 10000 });
   await expect(input).toHaveValue("");
+  await expect(page.locator(".review")).toHaveCount(0);
   await expect(page.locator(".trace")).toContainText("preview_order");
-  await expect(page.locator(".sent")).toHaveCount(0);
+  await expect(page.locator(".sent")).toHaveText([
+    "show Mysore Masala Dosa from Sweet Corner 85",
+    "add D2114",
+  ]);
+  await expect(other.locator(".sent")).toHaveCount(0);
   await expect(page.getByText(/Basket updated.*544/)).toHaveAttribute("aria-live", "polite");
   await page.setViewportSize({ width: 360, height: 740 });
   const openBasket = page.getByRole("button", { name: /Open basket/ });

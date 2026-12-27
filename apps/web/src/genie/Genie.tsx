@@ -1,7 +1,16 @@
 import type { AccountProfile } from "../account/api.ts";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Basket } from "./Basket.tsx";
-import { type Chat, type Trace, human, money, sendTurn, snapshot, timeline } from "./chat.ts";
+import {
+  type Chat,
+  type Trace,
+  human,
+  money,
+  sendTurn,
+  snapshot,
+  timeline,
+  updateCart,
+} from "./chat.ts";
 import "./genie.css";
 import { Extras } from "./Extras.tsx";
 import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
@@ -111,6 +120,8 @@ export function Genie({
   const [traces, setTraces] = useState<Trace[]>([]);
   const [syncError, setSyncError] = useState(false);
   const [error, setError] = useState("");
+  const [cartBusy, setCartBusy] = useState(false);
+  const [cartError, setCartError] = useState("");
   const [active, setActive] = useState(false);
   const [answer, setAnswer] = useState("");
   const [message, setMessage] = useState("");
@@ -119,6 +130,7 @@ export function Genie({
   const latest = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
   const draftRevision = useRef<number | undefined>(undefined);
+  const draftCartVersion = useRef<number | undefined>(undefined);
   const [expired, setExpired] = useState(false);
   const [connected, setConnected] = useState(false);
   const busy = useRef(false);
@@ -160,7 +172,12 @@ export function Genie({
           setTraces([]);
           revision.current = next.revision;
         }
-        if (draftRevision.current !== next.revision) setDraft("");
+        if (
+          draftRevision.current !== next.revision ||
+          draftCartVersion.current !== next.cart.version
+        ) {
+          setDraft("");
+        }
         setSyncError(false);
         setChat(next);
         if (source) return;
@@ -239,6 +256,7 @@ export function Genie({
     inflight.current = abort;
     sheet.current?.close();
     setActive(true);
+    setCartError("");
     setMessage(text);
     setAnswer("");
     setTraces([]);
@@ -271,6 +289,32 @@ export function Genie({
     }
   };
 
+  const editCart = async (dishId: string, operation: "set" | "remove", quantity?: number) => {
+    if (!chat || !dishId || busy.current || error || syncError) return;
+    busy.current = true;
+    setCartBusy(true);
+    setCartError("");
+    try {
+      const nextCart = await updateCart(chat.cart.version, dishId, operation, quantity);
+      // Invalidate any stale review card and drop drafts tied to the old cart version.
+      if (draftCartVersion.current !== nextCart.version) setDraft("");
+      setChat((prev) => (prev ? { ...prev, cart: nextCart, card: null } : prev));
+    } catch (e) {
+      if (e instanceof Error && e.message === "Session expired. Sign in again.") {
+        setError(e.message);
+        return;
+      }
+      setCartError(e instanceof Error ? e.message : "Could not update your basket.");
+      if (typeof e === "object" && e !== null && "code" in e && e.code === "CART_CHANGED") {
+        sync.current("reload");
+      }
+    } finally {
+      busy.current = false;
+      setCartBusy(false);
+      sync.current();
+    }
+  };
+
   const refresh = useCallback(() => sync.current("reload"), []);
   const cart = chat?.cart;
   const card = !active && !expired && !error && !syncError && chat?.card;
@@ -296,7 +340,17 @@ export function Genie({
       ))}
     </div>
   );
-  const basket = cart && <Basket cart={cart} send={send} hasCard={!!card} disabled={disabled} />;
+  const basket = cart && (
+    <Basket
+      cart={cart}
+      send={send}
+      editCart={editCart}
+      cartBusy={cartBusy}
+      cartError={cartError}
+      hasCard={!!card}
+      disabled={disabled}
+    />
+  );
   const orders = (chat?.recent ?? []).flatMap((id) => chat?.orders?.[id] ?? []);
   const badge = modeBadge(chat);
   const voice = useVoice({
@@ -307,6 +361,7 @@ export function Genie({
     hasDraft: !!draft,
     onDraft: (text) => {
       draftRevision.current = chat?.revision;
+      draftCartVersion.current = chat?.cart.version;
       setDraft(text);
       composer.current?.focus();
     },
@@ -617,6 +672,7 @@ export function Genie({
               onChange={(e) => {
                 voice.cancel();
                 draftRevision.current = chat?.revision;
+                draftCartVersion.current = chat?.cart.version;
                 setDraft(e.target.value);
               }}
             />

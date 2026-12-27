@@ -13,11 +13,17 @@ const BLOCKER_LABELS: Record<string, string> = {
 export function Basket({
   cart,
   send,
+  editCart,
+  cartBusy,
+  cartError,
   disabled,
   hasCard,
 }: {
   cart: Cart;
   send: (message: string) => void;
+  editCart: (dishId: string, operation: "set" | "remove", quantity?: number) => void;
+  cartBusy: boolean;
+  cartError: string;
   disabled: boolean;
   hasCard: boolean;
 }) {
@@ -25,7 +31,7 @@ export function Basket({
   const cityConflict = cart.blockers.includes("CITY_CONFLICT");
   const hasBlockers = count > 0 && cart.blockers.length > 0;
   return (
-    <div className="basket-inner">
+    <div className={cartBusy ? "basket-inner is-updating" : "basket-inner"} aria-busy={cartBusy}>
       <div className="spread basket-head">
         <h2>Your basket</h2>
         <span className="pill num">
@@ -47,7 +53,7 @@ export function Basket({
                 type="button"
                 className="chip chip-conflict"
                 disabled={disabled}
-                onClick={() => send(`remove ${cart.items[0]?.dish_id}`)}
+                onClick={() => editCart(cart.items[0]?.dish_id ?? "", "remove")}
               >
                 Remove item to search all kitchens
               </button>
@@ -97,11 +103,9 @@ export function Basket({
                       : `Decrease ${item.dish_id} · ${item.name}`
                   }
                   onClick={() =>
-                    send(
-                      item.quantity === 1
-                        ? `remove ${item.dish_id}`
-                        : `set ${item.dish_id} to ${item.quantity - 1}`,
-                    )
+                    item.quantity === 1
+                      ? editCart(item.dish_id, "remove")
+                      : editCart(item.dish_id, "set", item.quantity - 1)
                   }
                 >
                   −
@@ -111,7 +115,7 @@ export function Basket({
                   type="button"
                   disabled={disabled || item.quantity >= 99}
                   aria-label={`Increase ${item.dish_id} · ${item.name}`}
-                  onClick={() => send(`set ${item.dish_id} to ${item.quantity + 1}`)}
+                  onClick={() => editCart(item.dish_id, "set", item.quantity + 1)}
                 >
                   +
                 </button>
@@ -141,7 +145,7 @@ export function Basket({
                 className="link"
                 disabled={disabled}
                 aria-label={`Remove · ${item.name}`}
-                onClick={() => send(`remove ${item.dish_id}`)}
+                onClick={() => editCart(item.dish_id, "remove")}
               >
                 Remove
               </button>
@@ -172,6 +176,11 @@ export function Basket({
             : `Budget ${money(cart.effective_constraints.max_total)}`}{" "}
           · {cart.fees ? `Fees ${money(cart.fees)}` : "No delivery fee"}
         </p>
+        {cartError && (
+          <p className="cart-error" role="alert">
+            {cartError}
+          </p>
+        )}
         <button
           type="button"
           className="solid full"

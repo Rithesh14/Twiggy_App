@@ -987,6 +987,11 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  transition: opacity 140ms ease;
+}
+
+.basket-inner.is-updating {
+  opacity: 0.78;
 }
 
 .basket-head {
@@ -1161,6 +1166,17 @@
   margin: 4px 0 0;
   font-size: 0.77rem;
   color: var(--ink-3);
+}
+
+.cart-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  color: var(--err-ink);
+  font-size: 0.8rem;
+  line-height: 1.35;
 }
 
 .basket-footer .solid:disabled {
