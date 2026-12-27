@@ -396,8 +396,8 @@ test("single mic button streams, prefers on-device speech and commits on hung st
     maxAlternatives: 1,
   });
 
-  // Hinglish uses hi-IN under the hood so Hindi words like "hai kya khane ko" aren't dropped,
-  // and transliterates Devanagari output into natural Roman Hinglish.
+  // Hinglish uses cloud en-IN under the hood so English phrases never turn into Devanagari
+  // gibberish; any Devanagari emitted by en-IN is still transliterated to Roman Hinglish.
   await input.fill("");
   await langSelect.selectOption("hinglish");
   await page.evaluate(() => sessionStorage.setItem("mode", "hung"));
@@ -407,7 +407,7 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toHaveValue("mujhe dosa chahiye");
   expect(
     JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}").lang,
-  ).toBe("hi-IN");
+  ).toBe("en-IN");
   expect(posts).toBe(0);
 
   // Reload in the same signed-in session to test on-device available()/install() without an extra signup.
@@ -457,11 +457,18 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toBeEnabled();
   const installBtn = page.getByRole("button", { name: "Faster on-device" });
 
-  // Downloadable hi-IN works immediately via cloud and transliterates to Roman Hinglish.
-  await expect(installBtn).toBeVisible();
-  await expect(page.getByText(/Hindi → Hinglish/i)).toBeVisible();
+  // Hinglish defaults to cloud en-IN (no install nag for the compact offline pack).
+  await expect(installBtn).toHaveCount(0);
+  await expect(page.getByText(/Browser English\/Hinglish/i)).toBeVisible();
   await mic.click();
-  await expect(input).toHaveValue("dosa hai kya khane ko");
+  await expect(input).toHaveValue("show dosa");
+  await input.fill("");
+
+  // Switching to Hindi offers Faster on-device download and works immediately via cloud.
+  await langSelect.selectOption("hi-IN");
+  await expect(installBtn).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("डोसा है क्या खाने को");
   await input.fill("");
 
   // Failed install keeps cloud fallback working cleanly.
@@ -470,13 +477,13 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(page.getByText(/Couldn’t enable on-device voice/)).toBeVisible();
   await expect(installBtn).toBeVisible();
 
-  // Successful install switches hi-IN to low-latency on-device speech and preserves Hinglish conversion.
+  // Successful install switches hi-IN to low-latency on-device speech and preserves Devanagari.
   await page.evaluate(() => sessionStorage.removeItem("failInstall"));
   await installBtn.click();
   await expect(page.getByText(/On-device voice ready/)).toBeVisible();
   await expect(page.getByText(/Stays on device/)).toBeVisible();
   await mic.click();
-  await expect(input).toHaveValue("dosa hai kya khane ko");
+  await expect(input).toHaveValue("डोसा है क्या खाने को");
   await input.fill("");
 
   // Runtime pack eviction never silently downgrades to cloud speech.
@@ -486,12 +493,13 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toHaveValue("");
   await expect(installBtn).toBeVisible();
 
-  // Switching to Hindi keeps raw Devanagari text.
+  // Re-enabling hi-IN restores on-device Devanagari, and manual toggle flips to cloud anytime.
   await page.evaluate(() => {
     const s = (window as Window & { __voiceState?: { packs: Record<string, string> } })
       .__voiceState;
     if (s) s.packs["hi-IN"] = "available";
   });
+  await langSelect.selectOption("hinglish");
   await langSelect.selectOption("hi-IN");
   await expect(installBtn).toHaveCount(0);
   await expect(page.getByText(/Stays on device/)).toBeVisible();
@@ -499,7 +507,6 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toHaveValue("डोसा है क्या खाने को");
   await input.fill("");
 
-  // Manual toggle lets users flip between on-device and browser cloud speech anytime.
   await page.getByRole("button", { name: "Use browser speech" }).click();
   await expect(page.getByRole("button", { name: "Use on-device" })).toBeVisible();
   await mic.click();
@@ -509,6 +516,7 @@ test("single mic button streams, prefers on-device speech and commits on hung st
     () => (window as Window & { __voiceState?: { calls: unknown[] } }).__voiceState?.calls,
   );
   expect(calls).toEqual([
+    { lang: "en-IN", local: false },
     { lang: "hi-IN", local: false },
     { lang: "hi-IN", local: true },
     { lang: "hi-IN", local: true },

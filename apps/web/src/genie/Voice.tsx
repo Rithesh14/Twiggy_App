@@ -50,10 +50,11 @@ function canProbeLocal(engine: Engine): engine is Engine & {
   return !(native && /HeadlessChrome\//.test(navigator.userAgent));
 }
 
-function recognitionLang(_language: string) {
-  // Chrome's en-IN recognizer drops Hindi words ("Dosa hai kya khane ko" -> "dosa").
-  // Use hi-IN for both Hinglish (transliterated to Roman) and Hindi (kept in Devanagari).
-  return "hi-IN";
+function recognitionLang(language: string) {
+  // Chrome's hi-IN model turns English phrases into Devanagari gibberish
+  // ("hello can I get..." -> "hello can i get you e dosh aur kan ka kok").
+  // Use en-IN for Hinglish (English + code-switching) and hi-IN for Hindi (Devanagari).
+  return language === "hinglish" ? "en-IN" : "hi-IN";
 }
 
 function formatTranscript(language: string, text: string) {
@@ -112,7 +113,9 @@ export function useVoice({
 }) {
   const [hasEngine] = useState(() => !!recognition());
   const [localStatus, setLocalStatus] = useState<LocalStatus>("checking");
-  // Allow flipping between low-latency on-device hi-IN and cloud hi-IN.
+  // Default Hinglish to browser cloud en-IN (fuller vocabulary than the compact offline pack);
+  // keep hi-IN defaulting to low-latency on-device speech when installed.
+  const [preferLocal, setPreferLocal] = useState<Record<string, boolean>>({});
   const [preferCloud, setPreferCloud] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
@@ -130,7 +133,7 @@ export function useVoice({
   const localUsedRef = useRef(false);
   const langRef = useRef(language);
   langRef.current = language;
-  const allowLocal = !preferCloud[language];
+  const allowLocal = language === "hi-IN" ? !preferCloud[language] : !!preferLocal[language];
   const allowLocalRef = useRef(allowLocal);
   allowLocalRef.current = allowLocal;
   const audioLevelRef = useRef(0);
@@ -504,6 +507,7 @@ export function useVoice({
         if (langRef.current !== chosen) return;
         if (ready) {
           updateLocalStatus("available");
+          setPreferLocal((prev) => ({ ...prev, [chosen]: true }));
           setPreferCloud((prev) => ({ ...prev, [chosen]: false }));
           setNotice("On-device voice ready.");
         } else {
@@ -527,9 +531,14 @@ export function useVoice({
     toggleLocal: () => {
       cancel();
       setNotice("");
-      setPreferCloud((prev) => ({ ...prev, [language]: !prev[language] }));
+      if (language === "hi-IN") {
+        setPreferCloud((prev) => ({ ...prev, [language]: !prev[language] }));
+      } else {
+        setPreferLocal((prev) => ({ ...prev, [language]: !prev[language] }));
+      }
     },
-    canInstallLocal: localStatus === "downloadable" && !!recognition()?.install,
+    canInstallLocal:
+      language === "hi-IN" && localStatus === "downloadable" && !!recognition()?.install,
     installLocal,
     audioLevelRef,
     speechTick,
@@ -590,7 +599,9 @@ export function VoiceStatus({ voice }: { voice: VoiceController }) {
                 <span className="voice-caret" aria-hidden="true" />
               </>
             ) : (
-              <span className="voice-interim">Speak naturally in Hinglish or Hindi…</span>
+              <span className="voice-interim">
+                {voice.language === "hi-IN" ? "Speak in Hindi…" : "Speak in English or Hinglish…"}
+              </span>
             )}
           </p>
         </div>
@@ -670,10 +681,10 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
           ? "Downloading on-device voice…"
           : voice.usingLocal
             ? voice.language === "hinglish"
-              ? "On-device Hindi → Hinglish · Stays on device"
+              ? "On-device English/Hinglish · May miss Hindi words"
               : "On-device speech (हिन्दी Devanagari) · Stays on device"
             : voice.language === "hinglish"
-              ? "Browser Hindi → Hinglish · Audio goes to browser vendor"
+              ? "Browser English/Hinglish · Audio goes to browser vendor"
               : "Browser speech (हिन्दी Devanagari) · Audio goes to browser vendor";
   return (
     <div className="voice-meta">
