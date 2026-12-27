@@ -59,6 +59,41 @@ function modeBadge(chat: Chat | null) {
   return { label: "Gemini ready", tone: "mode-live" };
 }
 
+const ORDER_STEPS = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+
+function DietMark({ type }: { type: string }) {
+  const kind = type === "nonveg" ? "nonveg" : type === "eggetarian" ? "egg" : "veg";
+  return (
+    <span className={`diet-mark diet-${kind}`} aria-hidden="true">
+      <span />
+    </span>
+  );
+}
+
+function SpiceMeter({ level }: { level: number }) {
+  const filled = Math.max(0, Math.min(5, Math.round(level)));
+  return (
+    <span className="spice-meter" aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className={n <= filled ? "spice-pip spice-on" : "spice-pip"} />
+      ))}
+    </span>
+  );
+}
+
+function OrderTrack({ status }: { status: string }) {
+  if (status === "CANCELLED") return null;
+  const idx = ORDER_STEPS.indexOf(status);
+  if (idx < 0) return null;
+  return (
+    <div className="order-track" aria-hidden="true">
+      {ORDER_STEPS.map((step, i) => (
+        <span key={step} className={i <= idx ? "track-seg track-on" : "track-seg"} />
+      ))}
+    </div>
+  );
+}
+
 const examples = ["Show spicy veg food", "Find dishes under ₹300", "Show mild options"];
 export function Genie({
   profile,
@@ -86,8 +121,6 @@ export function Genie({
   const draftRevision = useRef<number | undefined>(undefined);
   const [expired, setExpired] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [ordersOpen, setOrdersOpen] = useState(false);
-  const autoOpenedOrders = useRef(false);
   const busy = useRef(false);
   const sheet = useRef<HTMLDialogElement>(null);
   const dialogue = useRef<HTMLDivElement>(null);
@@ -256,22 +289,15 @@ export function Genie({
           onClick={() => send(t)}
         >
           {t}
+          <span className="chip-arrow" aria-hidden="true">
+            →
+          </span>
         </button>
       ))}
     </div>
   );
   const basket = cart && <Basket cart={cart} send={send} hasCard={!!card} disabled={disabled} />;
   const orders = (chat?.recent ?? []).flatMap((id) => chat?.orders?.[id] ?? []);
-  const hasActiveOrder = orders.some((o) => !["DELIVERED", "CANCELLED"].includes(o.status));
-  // Auto-open on a new active order, and stay open after it completes/cancels so the final status remains visible.
-  useEffect(() => {
-    if (hasActiveOrder && !autoOpenedOrders.current) {
-      autoOpenedOrders.current = true;
-      setOrdersOpen(true);
-    } else if (!hasActiveOrder) {
-      autoOpenedOrders.current = false;
-    }
-  }, [hasActiveOrder]);
   const badge = modeBadge(chat);
   const voice = useVoice({
     revision: chat?.revision ?? 0,
@@ -296,8 +322,26 @@ export function Genie({
       <header className="prefs">
         <div className="spread prefs-top">
           <div className="choices prefs-tags">
-            <span className="location">{profile.city}</span>
-            <span className="pill">{cart?.effective_constraints.diet ?? profile.diet}</span>
+            <span className="location">
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
+                <circle cx="12" cy="10" r="2.5" />
+              </svg>
+              {profile.city}
+            </span>
+            <span className="pill" data-diet={cart?.effective_constraints.diet ?? profile.diet}>
+              {cart?.effective_constraints.diet ?? profile.diet}
+            </span>
             {(cart?.effective_constraints.exclude_allergens ?? profile.allergens).map((label) => (
               <span key={label} className="pill pill-excl">
                 No {human(label)}
@@ -421,12 +465,16 @@ export function Genie({
                       </small>
                       <b>{money(d.price)}</b>
                     </div>
-                    <h3>{d.name}</h3>
+                    <h3 className="offer-title">
+                      <DietMark type={d.veg_type} />
+                      <span>{d.name}</span>
+                    </h3>
                     {(d.quantity ?? 1) > 1 && (
                       <small>{d.quantity} portions · price per portion</small>
                     )}
-                    <p>
-                      {d.veg_type} · Spice {d.spice_level}/5 · {d.eta_minutes} min
+                    <p className="offer-specs">
+                      <span>{d.veg_type}</span> · <span>Spice {d.spice_level}/5</span>{" "}
+                      <SpiceMeter level={d.spice_level} /> · <span>{d.eta_minutes} min</span>
                     </p>
                     <p>
                       {d.allergens.length
@@ -551,54 +599,6 @@ export function Genie({
               </div>
             )}
           </div>
-          {orders.length > 0 && (
-            <details
-              className="orders-strip"
-              open={ordersOpen}
-              onToggle={(e) => {
-                setOrdersOpen(e.currentTarget.open);
-              }}
-            >
-              <summary>
-                Recent orders · <span className="num">{orders.length}</span>
-              </summary>
-              <div className="orders-grid">
-                {orders.map((o) => (
-                  <article className="order" key={o.order_id}>
-                    <div className="order-main">
-                      <b className="order-id num">Order · {o.order_id.slice(0, 8)}</b>
-                      <p className="order-state" data-status={o.status} aria-live="polite">
-                        {human(o.status)}
-                      </p>
-                      <strong className="num order-total">{money(o.total)}</strong>
-                    </div>
-                    <div className="order-actions">
-                      <button
-                        className="link"
-                        type="button"
-                        disabled={disabled}
-                        aria-label={`Track order · ${o.order_id.slice(0, 8)}`}
-                        onClick={() => send(`track ${o.order_id}`)}
-                      >
-                        Track order
-                      </button>
-                      {["PLACED", "ACCEPTED"].includes(o.status) && (
-                        <button
-                          className="link order-cancel"
-                          type="button"
-                          disabled={disabled}
-                          aria-label={`Cancel order · ${o.order_id.slice(0, 8)}`}
-                          onClick={() => send(`cancel ${o.order_id}`)}
-                        >
-                          Cancel order
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </details>
-          )}
           <VoiceStatus voice={voice} />
           <form
             className="composer"
@@ -658,6 +658,52 @@ export function Genie({
             {basket}
           </dialog>
         </>
+      )}
+      {orders.length > 0 && (
+        <section className="orders-panel surface" aria-label="Recent orders">
+          <div className="spread orders-head">
+            <h2>Recent orders</h2>
+            <span className="pill num">{orders.length}</span>
+          </div>
+          <div className="orders-grid">
+            {orders.map((o) => (
+              <article className="order" key={o.order_id}>
+                <div className="order-top">
+                  <div className="order-main">
+                    <b className="order-id num">Order · {o.order_id.slice(0, 8)}</b>
+                    <p className="order-state" data-status={o.status} aria-live="polite">
+                      {human(o.status)}
+                    </p>
+                    <strong className="num order-total">{money(o.total)}</strong>
+                  </div>
+                  <div className="order-actions">
+                    <button
+                      className="link"
+                      type="button"
+                      disabled={disabled}
+                      aria-label={`Track order · ${o.order_id.slice(0, 8)}`}
+                      onClick={() => send(`track ${o.order_id}`)}
+                    >
+                      Track order
+                    </button>
+                    {["PLACED", "ACCEPTED"].includes(o.status) && (
+                      <button
+                        className="link order-cancel"
+                        type="button"
+                        disabled={disabled}
+                        aria-label={`Cancel order · ${o.order_id.slice(0, 8)}`}
+                        onClick={() => send(`cancel ${o.order_id}`)}
+                      >
+                        Cancel order
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <OrderTrack status={o.status} />
+              </article>
+            ))}
+          </div>
+        </section>
       )}
     </section>
   );
