@@ -1,6 +1,7 @@
 # Private inputs and local evidence
 /.agents/AGENTS.md
-/docs/MASTER_PROMPT.md
+/docs/*
+!/docs/mcp-tools.json
 /1797832421911-twiggy_genie_v1/
 /Twiggy-Genie-Kit-v2/
 *.pdf
