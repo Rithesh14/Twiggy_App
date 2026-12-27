@@ -2,21 +2,16 @@
 
 Twiggy Genie is a food ordering simulation with a Python/FastAPI commerce backend, a remote Streamable HTTP MCP server (`/mcp` with eight typed tools), and **Genie**, a React web agent that communicates with commerce solely through authenticated HTTP MCP. No real payments or deliveries occur.
 
-## Audited release candidate (awaiting Supabase migration)
+## Current hosted deployment
 
-[Phase 9 verification](docs/PHASE_9_BATCH_4.md) covers delivery estimates, kitchen hours, checkout concurrency and simulator recovery, plus our post-audit SSE payload guard in `apps/web/src/genie/Genie.tsx`. **Existing installations (including hosted Supabase) must apply Alembic head `checkout_locks` (`migrations/versions/0006_checkout_locks.py`) before deploying this build**, because `/readyz` checks `twiggy.lock_kitchen(text)` execute privilege. Local demo setup runs migrations automatically. See the [release runbook](docs/RELEASE.md) before updating an existing installation.
-
-- **Candidate release hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` · `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` · `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
-- **Candidate assets:** `index-DTbDo6TJ.js` · `index-PIHO_HkC.css`.
-
-## Current hosted deployment (previous release `d8bbc8b`)
+[Phase 9 verification](docs/PHASE_9_BATCH_4.md) covers delivery estimates, kitchen hours, checkout concurrency and simulator recovery, plus our post-audit SSE payload guard in `apps/web/src/genie/Genie.tsx` and the E2E fixture fix in `tests/e2e/delivery.ts`. Hosted Supabase is migrated to Alembic head `checkout_locks` (`migrations/versions/0006_checkout_locks.py`).
 
 - **Web app:** https://rithesh-twiggy-genie-app.up.railway.app/
 - **MCP endpoint (Streamable HTTP + Bearer auth):** `https://rithesh-twiggy-genie-app.up.railway.app/mcp`
-- **Hosting:** Single container on **Railway (EU West / Amsterdam)** + **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) role with row-level security.
+- **Hosting:** Single container on **Railway (EU West / Amsterdam)** (deployment `1a148fe9-1a12-43f6-ba34-96cc1e781875`) + **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) role with row-level security.
 - **Simulation clock** — The Docker demo defaults to `TWIGGY_CLOCK_IST=19:00` for repeatable evaluation. Source closures still apply. With current IST, no kitchens are scheduled between 02:00 and 10:00.
 - **Free-tier auth note:** Supabase `Confirm email` is turned **OFF** on the hosted free tier (Supabase Free requires custom SMTP to edit email templates for `{{ .Token }}` OTP codes). The `Confirm email` OTP UI remains intact in `apps/web/src/account/AccountPanel.tsx` for custom SMTP / Pro environments.
-- **Release hashes:** `dist/twiggy-release.zip` SHA-256 `273dfe07ee43b78c0bb5abaac37bc4aefc094e2218644f11c92f81e214c1e3d7` · `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
+- **Release hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` (`index-DTbDo6TJ.js` · `index-PIHO_HkC.css`) · `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` · `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
 - **Cold-start note:** Railway's free tier may sleep after idle inactivity, causing a brief wake-up delay on the first request.
 
 ### Quick test token & MCP check (hosted)

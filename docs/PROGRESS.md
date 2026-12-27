@@ -1,17 +1,20 @@
 # Project handoff
 
-## Phase 9 · Audited release candidate (awaiting Supabase `checkout_locks`)
+## Phase 9 · Live on Railway (`1a148fe9`) & CI green (`52111939083`)
 
 **27 December 2026.** Audited all Phase 9 changes (Batches 1–4: 9A–9H) across `apps/api`, `apps/web`, `packages/contracts`, `migrations/versions/0006_checkout_locks.py` and `tests/`. Security, privacy (no coordinates/address in model prompts), lock ordering (`pg_advisory_xact_lock_shared(20261221, 1)` + `FOR SHARE`), CSP (`geolocation=(self)`), and MCP schema (`docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`) passed review.
 
-- **Fix applied during audit:** Wrapped `JSON.parse(e.data)` inside `apps/web/src/genie/Genie.tsx` `source.onmessage` in `try/catch` so a malformed or empty SSE payload cannot throw before scheduling `load()`.
-- **Release candidate hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` (`index-DTbDo6TJ.js` `411,699 B`, `index-PIHO_HkC.css` `46,257 B`); `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` (byte-identical to [Batch 4](PHASE_9_BATCH_4.md)).
+- **Fixes applied during audit & CI:**
+  1. Wrapped `JSON.parse(e.data)?.kind === "order"` inside `apps/web/src/genie/Genie.tsx` `source.onmessage` in `try/catch` so a malformed or empty SSE payload cannot throw before scheduling `load()`.
+  2. Changed `tests/e2e/delivery.ts` test point from `(12.97, 77.59)` to `(12.98, 77.61)` to avoid colliding with the synthetic Bengaluru center in `tests/python/conftest.py` when `CATALOGUE_DIR` is unset (real Bengaluru median is `(12.96194, 77.595915)`).
+- **Live release hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` (`index-DTbDo6TJ.js` `411,699 B`, `index-PIHO_HkC.css` `46,257 B`); `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` (byte-identical to [Batch 4](PHASE_9_BATCH_4.md)).
+- **Hosted deployment verified:** Supabase (`eu-west-1`) migrated to `checkout_locks` (`alembic check`: `No new upgrade operations detected.`), Railway deployed `1a148fe9-1a12-43f6-ba34-96cc1e781875` (`https://rithesh-twiggy-genie-app.up.railway.app/`). Verified HTML `200`, assets `index-DTbDo6TJ.js` / `index-PIHO_HkC.css`, `Permissions-Policy: microphone=(self), camera=(), geolocation=(self)`, strict CSP, `/healthz` `200`, `/readyz` `200`, `/favicon.ico` `204`, `/mcp` `401`, and `scripts.release_smoke --exercise-orders` (`8` tools, empty basket, `PLACED` + keyed recovery, `CANCELLED` read back).
 - **Checks executed directly:**
+  - GitHub Actions CI run `52111939083` (`24c9e01`): `completed / success` across all steps (prior run `52110305216` caught the `delivery.ts` synthetic-median collision).
   - Pre-fix `pnpm check`: lock (`60` packages), Ruff check/format (`102` files), `basedpyright` (`0` errors), Biome (`48` files, `0` warnings), `pnpm typecheck`, Python unit `422 passed, 1 skipped` (needs `CATALOGUE_DIR`), web `39/39`, pre-fix ZIP SHA-256 `37096309…` (byte-identical to [Batch 4](PHASE_9_BATCH_4.md)).
   - Disposable PostgreSQL integration (`CATALOGUE_DIR`, `MCP_KIT_DIR`, `TWIGGY_ACCOUNT_E2E=1`, `TWIGGY_MCP_HTTPS=1`, `TWIGGY_REALTIME_ORDERS=1`): initial run passed `176` with `32` errors + `2` failures from lingering `D9501..D9507` rows (`UniqueViolation`); clean rerun on the 6 affected files passed `99/99` in `93.84s` (all `210` distinct integration tests verified green across both runs; DB confirmed `3000` dishes, `430` spice `0`, `D950x: []`).
-  - Post-fix (`Genie.tsx` SSE guard): `pnpm format`, `pnpm lint` (`48` files, `0` warnings), `pnpm typecheck`, `pnpm test:web` (`39/39`), `pnpm build` (`0a2f093f…`), `12/12` Playwright E2E (`28.8s`), and 6 desktop (`1280px`) + mobile (`360×740`) screenshots inspected (`0` overflow, `0` console/CSP errors).
+  - Post-fix (`Genie.tsx` SSE guard + `delivery.ts`): `pnpm format:check`, `pnpm lint` (`48` files, `0` warnings), `pnpm typecheck`, `pnpm test:web` (`39/39`), `pnpm build` (`0a2f093f…`), `12/12` Playwright E2E with `CATALOGUE_DIR` (`28.8s`), `9 passed, 3 skipped, 0 failed` without `CATALOGUE_DIR` (`15.1s`), and 6 desktop (`1280px`) + mobile (`360×740`) screenshots inspected (`0` overflow, `0` console/CSP errors).
 - **Recorded separately (not re-run after 1-line frontend guard):** Astra's deterministic replay in [PHASE_9_BATCH_4.md](PHASE_9_BATCH_4.md) (`132/132` reviewed, `81/132` strict, `84/132` original wording, `0` violations).
-- **Release gate — hosted deploy intentionally held:** Hosted Supabase (`eu-west-1`) is still at Alembic revision `user_names` (`0005`), and Railway still runs `d8bbc8b` (`c3fd59a1-f014-416e-adc3-47d7369ceecb`). Apply `checkout_locks` (`0006`) on Supabase via `MIGRATION_DATABASE_URL` before running `railway up` for `0a2f093f…`.
 
 ## Phase 9 · Batch 3 · local review
 

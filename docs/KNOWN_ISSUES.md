@@ -1,10 +1,10 @@
 # Known issues and open decisions
 
-## Phase 9 · Post-audit release gate (27 December 2026)
+## Phase 9 · Live release notes (27 December 2026)
 
-- **Supabase migration gate (blocker for hosted deploy):** `migrations/versions/0006_checkout_locks.py` adds `twiggy.lock_kitchen(text)` (`SECURITY DEFINER`, `EXECUTE` granted only to `twiggy_runtime`). `apps/api/db/connection.py` checks execute privilege on it inside `/readyz`. Do **not** deploy `0a2f093f…` to Railway until hosted Supabase is migrated from `user_names` (`0005`) to `checkout_locks` (`0006`).
+- **Resolved — Supabase migration & Railway deploy:** Hosted Supabase (`eu-west-1`) migrated to `checkout_locks` (`0006`) and Railway deployment `1a148fe9-1a12-43f6-ba34-96cc1e781875` (`0a2f093f…`) passed `/readyz` `200`, `Permissions-Policy: microphone=(self), camera=(), geolocation=(self)`, and `scripts.release_smoke --exercise-orders`. CI run `52111939083` (`24c9e01`) passed.
 - **Minor cosmetic notes (non-blocking):** `distance_km` renders to 3 decimals (e.g. `7.562 km`) and `.offer > small` lines sit slightly tight on dish cards, though legible with zero horizontal overflow at `1280px` and `360px`. The `32px` header `SignalOrb` displays its smooth CSS gradient fallback under SwiftShader/no-WebGL2 software rendering.
-- **Unverified in this audit:** Astra's `132/132` deterministic replay (`81/132` strict, `0` violations) was not re-run (backend ZIP `ea614b93…` unchanged). Real GPS, physical microphone/Bluetooth headset audio, and live Gemini evals were not re-run.
+- **Unverified in this release:** Astra's `132/132` deterministic replay (`81/132` strict, `0` violations) was not re-run (backend ZIP `ea614b93…` unchanged). Real GPS, physical microphone/Bluetooth headset audio, and live Gemini evals were not re-run against `1a148fe9`.
 
 ## Phase 9, Batch 3 · local changes
 
