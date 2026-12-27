@@ -182,13 +182,19 @@ test("a signed-in shopper can browse, edit and approve a live cart across tabs",
   await expect(review).toContainText("Confirm once more");
   await page.getByRole("button", { name: "Yes, place order" }).click();
   await expect(page.getByText("Order placed.", { exact: false }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Cancel order" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("confirmation_id");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
-  await expect(other.getByRole("button", { name: "Cancel order" })).toBeVisible({ timeout: 10000 });
-  await other.getByRole("button", { name: "Cancel order" }).click();
-  await expect(page.getByRole("article").getByText("cancelled", { exact: true })).toBeVisible({
+  await page.getByRole("button", { name: /^Orders\b/ }).click();
+  const ordersModal = page.getByRole("dialog", { name: "Recent orders" });
+  await expect(ordersModal.getByRole("button", { name: "Cancel order" })).toBeVisible();
+  await other.getByRole("button", { name: /^Orders\b/ }).click();
+  const otherOrders = other.getByRole("dialog", { name: "Recent orders" });
+  await expect(otherOrders.getByRole("button", { name: "Cancel order" })).toBeVisible({
     timeout: 10000,
   });
+  await otherOrders.getByRole("button", { name: "Cancel order" }).click();
+  await expect(
+    ordersModal.getByRole("article").getByText("cancelled", { exact: true }),
+  ).toBeVisible({ timeout: 10000 });
   await other.close();
 });

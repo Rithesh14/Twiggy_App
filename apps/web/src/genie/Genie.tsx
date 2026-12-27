@@ -68,7 +68,13 @@ function modeBadge(chat: Chat | null) {
   return { label: "Gemini ready", tone: "mode-live" };
 }
 
-const ORDER_STEPS = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const ORDER_STEPS = [
+  { status: "PLACED", label: "Placed" },
+  { status: "ACCEPTED", label: "Accepted" },
+  { status: "PREPARING", label: "Preparing" },
+  { status: "OUT_FOR_DELIVERY", label: "On the way" },
+  { status: "DELIVERED", label: "Delivered" },
+] as const;
 
 function DietMark({ type }: { type: string }) {
   const kind = type === "nonveg" ? "nonveg" : type === "eggetarian" ? "egg" : "veg";
@@ -92,13 +98,25 @@ function SpiceMeter({ level }: { level: number }) {
 
 function OrderTrack({ status }: { status: string }) {
   if (status === "CANCELLED") return null;
-  const idx = ORDER_STEPS.indexOf(status);
+  const idx = ORDER_STEPS.findIndex((step) => step.status === status);
   if (idx < 0) return null;
   return (
-    <div className="order-track" aria-hidden="true">
-      {ORDER_STEPS.map((step, i) => (
-        <span key={step} className={i <= idx ? "track-seg track-on" : "track-seg"} />
-      ))}
+    <div className="order-progress" aria-hidden="true">
+      <div className="order-track">
+        {ORDER_STEPS.map((step, i) => (
+          <span key={step.status} className={i <= idx ? "track-seg track-on" : "track-seg"} />
+        ))}
+      </div>
+      <div className="order-step-labels">
+        {ORDER_STEPS.map((step, i) => (
+          <span
+            key={step.status}
+            className={i === idx ? "step-current" : i < idx ? "step-done" : ""}
+          >
+            {step.label}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -135,6 +153,7 @@ export function Genie({
   const [connected, setConnected] = useState(false);
   const busy = useRef(false);
   const sheet = useRef<HTMLDialogElement>(null);
+  const ordersDialog = useRef<HTMLDialogElement>(null);
   const dialogue = useRef<HTMLDivElement>(null);
   const inflight = useRef<AbortController | null>(null);
   const sync = useRef<(restart?: boolean | "reload") => void>(() => {});
@@ -187,6 +206,8 @@ export function Genie({
         source.onerror = () => setConnected(false);
         source.addEventListener("groups", () => window.dispatchEvent(new Event("twiggy-groups")));
         source.addEventListener("expired", () => {
+          ordersDialog.current?.close();
+          sheet.current?.close();
           window.dispatchEvent(new Event("twiggy-expired"));
           source?.close();
           setConnected(false);
@@ -352,6 +373,7 @@ export function Genie({
     />
   );
   const orders = (chat?.recent ?? []).flatMap((id) => chat?.orders?.[id] ?? []);
+  const hasActiveOrder = orders.some((o) => !["DELIVERED", "CANCELLED"].includes(o.status));
   const badge = modeBadge(chat);
   const voice = useVoice({
     revision: chat?.revision ?? 0,
@@ -419,16 +441,57 @@ export function Genie({
               </button>
             )}
           </div>
-          <div className="choices actions">
+          <nav aria-label="Workspace actions" className="choices actions">
+            <button
+              className="link nav-orders"
+              type="button"
+              disabled={!chat}
+              onClick={() => ordersDialog.current?.showModal()}
+            >
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                <path d="M8 7h8M8 11h8M8 15h5" />
+              </svg>
+              <span>Orders</span>
+              {orders.length > 0 && (
+                <span className={hasActiveOrder ? "nav-badge nav-badge-live num" : "nav-badge num"}>
+                  {orders.length}
+                </span>
+              )}
+            </button>
             <Extras
               disabled={!chat || disabled}
               refresh={refresh}
               search={() => send("my usual")}
             />
             <button className="link" type="button" onClick={editProfile}>
-              Edit profile
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="8" r="4" />
+                <path d="M5 20a7 7 0 0 1 14 0" />
+              </svg>
+              <span>Edit profile</span>
             </button>
-          </div>
+          </nav>
         </div>
         <div className="prefs-meta">
           {profile.locationSource === "city_median" && (
@@ -715,12 +778,38 @@ export function Genie({
           </dialog>
         </>
       )}
-      {orders.length > 0 && (
-        <section className="orders-panel surface" aria-label="Recent orders">
-          <div className="spread orders-head">
+      <dialog ref={ordersDialog} className="extras orders-modal" aria-label="Recent orders">
+        <div className="spread orders-modal-head">
+          <div className="choices orders-modal-title">
             <h2>Recent orders</h2>
-            <span className="pill num">{orders.length}</span>
+            {orders.length > 0 && <span className="pill num">{orders.length}</span>}
           </div>
+          <button type="button" className="link" onClick={() => ordersDialog.current?.close()}>
+            Close
+          </button>
+        </div>
+        {orders.length === 0 ? (
+          <div className="orders-empty">
+            <span className="empty-icon" aria-hidden="true">
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                <path d="M8 7h8M8 11h8M8 15h5" />
+              </svg>
+            </span>
+            <strong>No orders yet</strong>
+            <p>Orders you place appear here for live tracking and cancellation.</p>
+          </div>
+        ) : (
           <div className="orders-grid">
             {orders.map((o) => (
               <article className="order" key={o.order_id}>
@@ -738,7 +827,10 @@ export function Genie({
                       type="button"
                       disabled={disabled}
                       aria-label={`Track order · ${o.order_id.slice(0, 8)}`}
-                      onClick={() => send(`track ${o.order_id}`)}
+                      onClick={() => {
+                        ordersDialog.current?.close();
+                        void send(`track ${o.order_id}`);
+                      }}
                     >
                       Track order
                     </button>
@@ -748,7 +840,7 @@ export function Genie({
                         type="button"
                         disabled={disabled}
                         aria-label={`Cancel order · ${o.order_id.slice(0, 8)}`}
-                        onClick={() => send(`cancel ${o.order_id}`)}
+                        onClick={() => void send(`cancel ${o.order_id}`)}
                       >
                         Cancel order
                       </button>
@@ -759,8 +851,8 @@ export function Genie({
               </article>
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </dialog>
     </section>
   );
 }

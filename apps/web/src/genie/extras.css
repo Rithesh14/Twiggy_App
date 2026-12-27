@@ -5,6 +5,7 @@
   max-width: 540px;
   padding: clamp(18px, 3.5vw, 26px);
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   box-shadow: 0 24px 60px rgba(31, 25, 22, 0.2);
 }
 

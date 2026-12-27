@@ -35,6 +35,9 @@
   --r-lg: 14px;
   --r-xl: 16px;
   --r-pill: 999px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --shadow-card: 0 1px 2px rgba(31, 25, 22, 0.045), 0 4px 16px rgba(31, 25, 22, 0.03);
 }
 
@@ -182,8 +185,9 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    transform 140ms var(--ease-out);
 }
 
 .ghost-btn:disabled {
@@ -196,9 +200,15 @@
   outline-offset: 2px;
 }
 
-.ghost-btn:hover:enabled {
-  background: rgba(253, 249, 243, 0.14);
-  border-color: rgba(253, 249, 243, 0.36);
+.ghost-btn:active:enabled {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ghost-btn:hover:enabled {
+    background: rgba(253, 249, 243, 0.14);
+    border-color: rgba(253, 249, 243, 0.36);
+  }
 }
 
 .app {
@@ -255,6 +265,18 @@
   border-radius: var(--r-xl);
   box-shadow: 0 12px 34px rgba(31, 25, 22, 0.08);
   overflow: hidden;
+  animation: surface-rise 280ms var(--ease-out) both;
+}
+
+@keyframes surface-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .auth-brand {
@@ -525,8 +547,9 @@
   font-weight: 620;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    opacity 140ms ease;
+    background-color 150ms var(--ease-out),
+    transform 140ms var(--ease-out),
+    opacity 150ms var(--ease-out);
 }
 
 .account-primary:disabled {
@@ -546,8 +569,8 @@
   text-underline-offset: 3px;
   text-decoration-color: var(--border-strong);
   transition:
-    color 140ms ease,
-    text-decoration-color 140ms ease;
+    color 150ms var(--ease-out),
+    text-decoration-color 150ms var(--ease-out);
 }
 
 .account-link:disabled {
@@ -561,13 +584,19 @@
   outline-offset: 2px;
 }
 
-.account-primary:hover:enabled {
-  background: var(--accent-hover);
+.account-primary:active:enabled {
+  transform: scale(0.98);
 }
 
-.account-link:hover:enabled {
-  color: var(--ink);
-  text-decoration-color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .account-primary:hover:enabled {
+    background: var(--accent-hover);
+  }
+
+  .account-link:hover:enabled {
+    color: var(--ink);
+    text-decoration-color: var(--ink);
+  }
 }
 
 .auth-switch {
@@ -613,11 +642,49 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   box-shadow: 0 24px 60px rgba(31, 25, 22, 0.2);
+  opacity: 0;
+  transform: scale(0.96);
+  transform-origin: center;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+.profile-editor[open] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: 240ms;
+}
+
+@starting-style {
+  .profile-editor[open] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 .profile-editor::backdrop {
   background: rgba(31, 25, 22, 0.5);
+  opacity: 0;
+  transition:
+    opacity 180ms var(--ease-out),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+.profile-editor[open]::backdrop {
+  opacity: 1;
+  transition-duration: 240ms;
+}
+
+@starting-style {
+  .profile-editor[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 .profile-editor .auth-card {
@@ -740,10 +807,37 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .welcome {
+    animation: surface-fade 160ms ease both;
+  }
+
+  .profile-editor,
+  .profile-editor[open],
+  .profile-editor::backdrop,
+  .profile-editor[open]::backdrop {
+    transform: none;
+    transition:
+      opacity 160ms ease,
+      overlay 160ms allow-discrete,
+      display 160ms allow-discrete;
+  }
+
+  @starting-style {
+    .profile-editor[open] {
+      transform: none;
+    }
+  }
+
   .ghost-btn,
   .account-primary,
   .account-link,
   .account-form :is(input:not([type="checkbox"]), select) {
     transition: none;
+  }
+}
+
+@keyframes surface-fade {
+  from {
+    opacity: 0;
   }
 }

@@ -504,8 +504,10 @@ if (process.env.TWIGGY_THRESHOLD_FIXTURE === "1" && process.env.TWIGGY_RELEASE_E
         await expect(next).toHaveCount(0);
       }
       await place.click();
-      await expect(page.locator(".order")).toHaveCount(1);
-      await expect(page.locator(".order")).toContainText(amount);
+      await page.getByRole("button", { name: /^Orders\b/ }).click();
+      const ordersModal = page.getByRole("dialog", { name: "Recent orders" });
+      await expect(ordersModal.locator(".order")).toHaveCount(1);
+      await expect(ordersModal.locator(".order")).toContainText(amount);
       await expect(region).toHaveCount(0);
     });
   }
