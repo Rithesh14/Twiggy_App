@@ -107,14 +107,13 @@ def register_chat(
                 google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=10
             )
         except httpx.HTTPStatusError as exc:
-            log("warn", "voice_transcribe_failed", status=exc.response.status_code)
+            log.warning("voice_transcribe_failed", status=exc.response.status_code)
             return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
         except (httpx.HTTPError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as exc:
-            log("warn", "voice_transcribe_failed", reason=type(exc).__name__)
+            log.warning("voice_transcribe_failed", reason=type(exc).__name__)
             return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
         ms = round((asyncio.get_running_loop().time() - started) * 1000)
-        log(
-            "info",
+        log.info(
             "voice_transcribe",
             status="ok" if text else "empty",
             ms=ms,
