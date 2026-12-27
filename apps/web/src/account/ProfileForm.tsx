@@ -22,6 +22,7 @@ export function ProfileForm({
   const [city, setCity] = useState<string>(profile?.city ?? "");
   const location = useDeliveryLocation(
     profile?.locationSource === "address",
+    city,
     (nextAddress, nextCity) => {
       if (nextAddress) setAddress(nextAddress);
       if (nextCity) setCity(nextCity);

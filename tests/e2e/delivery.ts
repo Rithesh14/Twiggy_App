@@ -79,19 +79,25 @@ export async function checkLocation(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           resolved: true,
-          address: "MG Road, Hampankatta, Mangaluru 575001",
-          city: null,
-          raw_city: "Mangaluru",
+          address: "Panvel 412026",
+          city: "Mumbai",
+          raw_city: "Panvel",
+          nearest: true,
+          distance_km: 26.9,
         }),
       }),
     );
     await page.getByRole("button", { name: "Use my current location" }).click();
-    await expect(page.getByText(/outside Twiggy’s 6 delivery cities/i)).toBeVisible();
+    await expect(
+      page.getByText(/Nearest delivery city: Mumbai \(~26\.9 km from Panvel\)/i),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Confirm delivery location" }).click();
-    await expect(page.getByLabel("Delivery address")).toHaveValue(
-      "MG Road, Hampankatta, Mangaluru 575001",
-    );
-    await expect(page.getByLabel("City")).toHaveValue("Bengaluru");
+    await expect(page.getByLabel("Delivery address")).toHaveValue("Panvel 412026");
+    await expect(page.getByLabel("City")).toHaveValue("Mumbai");
+    await page.getByRole("button", { name: "Use city estimate" }).click();
+    await expect(
+      page.getByText("City estimate selected for Mumbai. Save your profile to apply."),
+    ).toBeVisible();
     await page.unroute("**/api/location/reverse");
     await page.getByRole("button", { name: "Close", exact: true }).click();
   });

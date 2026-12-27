@@ -6,12 +6,21 @@ type Resolved = {
   address: string | null;
   city: string | null;
   rawCity: string | null;
+  nearest: boolean;
+  distanceKm: number | null;
 };
 type Candidate = Resolved & { point: Point; accuracy: number };
 type Selection = { kind: "saved" | "city" } | { kind: "confirmed"; point: Point };
 
 const maxAccuracyMetres = 1000;
-const emptyResolved: Resolved = { resolved: false, address: null, city: null, rawCity: null };
+const emptyResolved: Resolved = {
+  resolved: false,
+  address: null,
+  city: null,
+  rawCity: null,
+  nearest: false,
+  distanceKm: null,
+};
 
 async function lookupAddress(point: Point): Promise<Resolved> {
   try {
@@ -26,12 +35,19 @@ async function lookupAddress(point: Point): Promise<Resolved> {
       address?: unknown;
       city?: unknown;
       raw_city?: unknown;
+      nearest?: unknown;
+      distance_km?: unknown;
     };
     return {
       resolved: data.resolved === true,
       address: typeof data.address === "string" && data.address ? data.address : null,
       city: typeof data.city === "string" && data.city ? data.city : null,
       rawCity: typeof data.raw_city === "string" && data.raw_city ? data.raw_city : null,
+      nearest: data.nearest === true,
+      distanceKm:
+        typeof data.distance_km === "number" && Number.isFinite(data.distance_km)
+          ? data.distance_km
+          : null,
     };
   } catch {
     return emptyResolved;
@@ -40,9 +56,11 @@ async function lookupAddress(point: Point): Promise<Resolved> {
 
 export function useDeliveryLocation(
   hasSavedPoint: boolean,
+  currentCity: string,
   onApply?: (address: string | null, city: string | null) => void,
 ) {
   const [selected, setSelected] = useState<Selection>({ kind: hasSavedPoint ? "saved" : "city" });
+  const [hadConfirmed, setHadConfirmed] = useState(false);
   const [candidate, setCandidate] = useState<Candidate>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -113,6 +131,7 @@ export function useDeliveryLocation(
       : selected.kind === "city"
         ? { use_city_estimate: true }
         : {};
+  const cityLabel = currentCity ? ` for ${currentCity}` : "";
   const control = (
     <div className="delivery-point">
       <div role="status">
@@ -128,17 +147,30 @@ export function useDeliveryLocation(
               {candidate.address ??
                 `Near ${candidate.point.latitude.toFixed(4)}, ${candidate.point.longitude.toFixed(4)} (address lookup unavailable)`}
             </p>
-            {!candidate.city && candidate.rawCity && (
+            {candidate.nearest && candidate.city && (
               <p className="point-note">
-                Detected in {candidate.rawCity} — outside Twiggy’s 6 delivery cities (Bengaluru,
-                Chennai, Delhi, Hyderabad, Mumbai, Pune). Choose a delivery city above.
+                Nearest delivery city: {candidate.city}
+                {candidate.distanceKm !== null && ` (~${candidate.distanceKm} km`}
+                {candidate.distanceKm !== null && candidate.rawCity
+                  ? ` from ${candidate.rawCity})`
+                  : candidate.distanceKm !== null
+                    ? ")"
+                    : ""}
+                .
+                {candidate.distanceKm !== null && candidate.distanceKm > 100
+                  ? ` Because this is over 100 km away, ETAs will use ${candidate.city}’s city estimate.`
+                  : candidate.distanceKm !== null && candidate.distanceKm >= 40
+                    ? ` ETAs are estimated from ${candidate.city} restaurants.`
+                    : ""}
               </p>
             )}
             <p>
               Accurate to about {candidate.accuracy} m.{" "}
               {candidate.address
                 ? `Confirm to fill your address${candidate.city ? " and city" : ""} and save this location for delivery estimates.`
-                : "Saving your profile will store this location for delivery estimates."}
+                : candidate.city
+                  ? `Confirm to select ${candidate.city} and save this location for delivery estimates.`
+                  : "Saving your profile will store this location for delivery estimates."}
             </p>
             {candidate.resolved && candidate.address && (
               <small className="point-attrib">Address lookup © OpenStreetMap contributors</small>
@@ -148,8 +180,10 @@ export function useDeliveryLocation(
           "Location confirmed. Save your profile to use this point."
         ) : selected.kind === "saved" ? (
           "Using your saved delivery location."
+        ) : hasSavedPoint || hadConfirmed ? (
+          `City estimate selected${cityLabel}. Save your profile to apply.`
         ) : (
-          "Using a city estimate. At the delivery address? Use your location to fill it and get a more precise ETA."
+          `Using a city estimate${cityLabel}. At the delivery address? Use your location to fill it and get a more precise ETA.`
         )}
       </div>
       <div className="point-actions">
@@ -158,6 +192,7 @@ export function useDeliveryLocation(
             type="button"
             onClick={() => {
               onApply?.(candidate.address, candidate.city);
+              setHadConfirmed(true);
               setSelected({ kind: "confirmed", point: candidate.point });
               setCandidate(undefined);
             }}

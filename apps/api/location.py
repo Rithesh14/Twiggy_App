@@ -9,7 +9,17 @@ from typing import Any, cast
 import httpx
 from pydantic import field_validator
 
+from .commerce.policy import distance
 from .contracts import City, Input
+
+_CITY_CENTERS: dict[City, tuple[float, float]] = {
+    "Bengaluru": (12.96194, 77.595915),
+    "Chennai": (13.063035, 80.266845),
+    "Delhi": (28.62273, 77.215905),
+    "Hyderabad": (17.381755, 78.45808),
+    "Mumbai": (19.0527, 72.871245),
+    "Pune": (18.51207, 73.86963),
+}
 
 _ALIASES: dict[str, City] = {
     "bengaluru": "Bengaluru",
@@ -115,6 +125,28 @@ def _match_city(address: dict[str, Any]) -> tuple[City | None, str | None]:
     return None, raw_city
 
 
+def nearest_city(latitude: float, longitude: float) -> tuple[City, float]:
+    origin: dict[str, Any] = {"latitude": latitude, "longitude": longitude}
+    best_city: City = "Bengaluru"
+    best_km = float("inf")
+    for city, (lat, lng) in _CITY_CENTERS.items():
+        km = distance(origin, {"latitude": lat, "longitude": lng})
+        if km < best_km:
+            best_city = city
+            best_km = km
+    return best_city, round(best_km, 1)
+
+
+def _city_distance(city: City, latitude: float, longitude: float) -> float:
+    lat, lng = _CITY_CENTERS[city]
+    return round(
+        distance(
+            {"latitude": latitude, "longitude": longitude}, {"latitude": lat, "longitude": lng}
+        ),
+        1,
+    )
+
+
 def _format_address(
     payload: dict[str, Any], address: dict[str, Any], city: City | None, raw_city: str | None
 ) -> str | None:
@@ -139,6 +171,11 @@ def _format_address(
     for key in ("neighbourhood", "residential", "quarter", "suburb"):
         add(_clean_text(address.get(key)))
     locality = city or raw_city
+    if not parts:
+        for key in ("village", "town", "city_district", "amenity"):
+            candidate = _clean_text(address.get(key))
+            if candidate and (not locality or candidate.lower() != locality.lower()):
+                add(candidate)
     postcode = _clean_text(address.get("postcode"))
     if locality and postcode:
         add(f"{locality} {postcode}")
@@ -153,6 +190,19 @@ def _format_address(
         return None
     joined = ", ".join(parts)
     return joined[:400].rstrip(" ,")
+
+
+def _with_nearest(result: dict[str, Any], latitude: float, longitude: float) -> dict[str, Any]:
+    matched = result.get("city")
+    if isinstance(matched, str) and matched in _CITY_CENTERS:
+        return {
+            **result,
+            "city": matched,
+            "nearest": False,
+            "distance_km": _city_distance(matched, latitude, longitude),
+        }
+    city, km = nearest_city(latitude, longitude)
+    return {**result, "city": city, "nearest": True, "distance_km": km}
 
 
 def parse_nominatim(payload: object) -> dict[str, Any]:
@@ -207,6 +257,7 @@ def reverse_geocode(
         "addressdetails": "1",
     }
     headers = {"User-Agent": _USER_AGENT, "Accept-Language": "en"}
+    empty = {"resolved": False, "address": None, "city": None, "raw_city": None}
     try:
         if client is not None:
             resp = client.get(_URL, params=params, headers=headers, timeout=5.0)
@@ -214,10 +265,10 @@ def reverse_geocode(
             with httpx.Client(trust_env=False, follow_redirects=False, timeout=5.0) as owned:
                 resp = owned.get(_URL, params=params, headers=headers)
         if resp.status_code != 200:
-            return {"resolved": False, "address": None, "city": None, "raw_city": None}
-        result = parse_nominatim(resp.json())
+            return _with_nearest(empty, latitude, longitude)
+        result = _with_nearest(parse_nominatim(resp.json()), latitude, longitude)
     except (httpx.HTTPError, ValueError):
-        return {"resolved": False, "address": None, "city": None, "raw_city": None}
+        return _with_nearest(empty, latitude, longitude)
 
     if result["resolved"]:
         with _lock:
