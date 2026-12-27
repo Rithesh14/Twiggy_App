@@ -6,7 +6,8 @@ export async function checkLocation(page: Page) {
   const context = page.context();
   await test.step("location requires confirmation, survives reload and can be removed", async () => {
     await context.grantPermissions(["geolocation"]);
-    const point = { latitude: 12.97, longitude: 77.59 };
+    // Avoid the synthetic Bengaluru fixture center (12.97, 77.59) when CATALOGUE_DIR is unset.
+    const point = { latitude: 12.98, longitude: 77.61 };
     await context.setGeolocation({ ...point, accuracy: 45 });
     const locate = page.getByRole("button", { name: "Use my current location" });
     const save = page.getByRole("button", { name: "Save profile" });
