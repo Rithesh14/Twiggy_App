@@ -8,6 +8,38 @@ import {
 } from "@twiggy/contracts";
 export type { Chat, Trace, Order, Cart, Item } from "@twiggy/contracts";
 
+export type ShellKind = "powershell" | "bash";
+
+export function buildClaudeCommand(
+  profile: { diet: string; allergens: string[]; city: string; budget?: number | null },
+  rawOrigin: string,
+  shell: ShellKind,
+): string {
+  const origin = new URL(rawOrigin).origin;
+  const payload = JSON.stringify({
+    diet: profile.diet,
+    allergens: profile.allergens,
+    city: profile.city,
+    budget: profile.budget ?? 500,
+  });
+  if (shell === "bash") {
+    const q = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
+    return [
+      `t=$(curl -fsSL -X POST ${q(`${origin}/api/eval/token`)} -H 'Content-Type: application/json' -d ${q(payload)} | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")`,
+      "claude mcp remove twiggy-genie >/dev/null 2>&1 || true",
+      `claude mcp add --transport http twiggy-genie ${q(`${origin}/mcp`)} --header "Authorization: Bearer $t"`,
+      "unset t",
+    ].join("\n");
+  }
+  const pq = (v: string) => `'${v.replaceAll("'", "''")}'`;
+  return [
+    `$t = (Invoke-RestMethod -Method Post -Uri ${pq(`${origin}/api/eval/token`)} -ContentType "application/json" -Body ${pq(payload)}).token`,
+    "claude mcp remove twiggy-genie 2>$null",
+    `claude mcp add --transport http twiggy-genie ${pq(`${origin}/mcp`)} --header "Authorization: Bearer $t"`,
+    "Remove-Variable t",
+  ].join("\n");
+}
+
 const CART_ERRORS: Record<string, string> = {
   BUDGET_EXCEEDED: "Exceeds your active budget limit.",
   ETA_EXCEEDED: "Exceeds the delivery time limit.",

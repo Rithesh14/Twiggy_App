@@ -538,11 +538,11 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
           ? "Downloading on-device voice…"
           : voice.localStatus === "available"
             ? voice.language === "hinglish"
-              ? "On-device speech (Indian English) · Stays on device"
-              : "On-device speech · Stays on device · Edit before sending"
+              ? "On-device speech (English / Hinglish) · Stays on device"
+              : "On-device speech (हिन्दी Devanagari) · Stays on device"
             : voice.language === "hinglish"
-              ? "Browser speech (Indian English) · Audio goes to browser vendor"
-              : "Browser speech · Audio goes to browser vendor · Edit before sending";
+              ? "Browser speech (English / Hinglish) · Audio goes to browser vendor"
+              : "Browser speech (हिन्दी Devanagari) · Audio goes to browser vendor";
   return (
     <div className="voice-meta">
       <select
@@ -551,11 +551,8 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
         disabled={voice.listening || voice.speaking}
         onChange={(e) => voice.setLanguage(e.target.value)}
       >
-        <option value="en-IN">English (India)</option>
         <option value="hinglish">Hinglish</option>
         <option value="hi-IN">हिन्दी (भारत)</option>
-        <option value="en-US">English (US)</option>
-        <option value="en-GB">English (UK)</option>
       </select>
       <span className="voice-sep" aria-hidden="true">
         ·

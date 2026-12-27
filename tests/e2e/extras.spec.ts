@@ -334,7 +334,22 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   const langSelect = page.getByLabel("Speech language");
   const mic = page.getByRole("button", { name: "Start voice input" });
 
-  // No package-download gate for Hindi, Hinglish, or English.
+  // Only Hinglish and Hindi are offered; Hinglish is default.
+  await expect(langSelect.locator("option")).toHaveText(["Hinglish", "हिन्दी (भारत)"]);
+  await expect(langSelect).toHaveValue("hinglish");
+
+  // Claude Code modal exposes safe PowerShell & Bash MCP setup commands.
+  await page.getByRole("button", { name: "Claude Code" }).click();
+  const claudeDialog = page.getByRole("dialog", { name: "Connect Claude Code" });
+  await expect(claudeDialog.locator("pre")).toContainText("/api/eval/token");
+  await expect(claudeDialog.locator("pre")).toContainText("/mcp");
+  await expect(claudeDialog.locator("pre")).toContainText("Remove-Variable t");
+  await claudeDialog.getByRole("button", { name: "Bash / macOS / Linux" }).click();
+  await expect(claudeDialog.locator("pre")).toContainText("unset t");
+  await page.keyboard.press("Escape");
+  await expect(claudeDialog).not.toBeVisible();
+
+  // No package-download gate for Hindi or Hinglish.
   await langSelect.selectOption("hi-IN");
   await expect(page.getByText(/language pack/i)).toHaveCount(0);
   await expect(page.getByText(/browser vendor/i)).toBeVisible();

@@ -12,6 +12,7 @@ import {
   updateCart,
 } from "./chat.ts";
 import "./genie.css";
+import { ClaudeCode } from "./ClaudeCode.tsx";
 import { Extras } from "./Extras.tsx";
 import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
 
@@ -133,7 +134,7 @@ export function Genie({
 }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const composer = useRef<HTMLInputElement>(null);
-  const [speechLanguage, setSpeechLanguage] = useState("en-IN");
+  const [speechLanguage, setSpeechLanguage] = useState("hinglish");
   const [draft, setDraft] = useState("");
   const [traces, setTraces] = useState<Trace[]>([]);
   const [syncError, setSyncError] = useState(false);
@@ -474,6 +475,7 @@ export function Genie({
               refresh={refresh}
               search={() => send("my usual")}
             />
+            <ClaudeCode profile={profile} />
             <button className="link" type="button" onClick={editProfile}>
               <svg
                 aria-hidden="true"

@@ -1,7 +1,14 @@
 import { chatSchema } from "@twiggy/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { groupRequest, sameReview } from "../src/genie/groupApi.ts";
-import { timeline, sendTurn, snapshot, updateCart, type Chat } from "../src/genie/chat.ts";
+import {
+  buildClaudeCommand,
+  timeline,
+  sendTurn,
+  snapshot,
+  updateCart,
+  type Chat,
+} from "../src/genie/chat.ts";
 
 const state: Chat = {
   search_mode: "local",
@@ -203,4 +210,24 @@ test("updateCart fires expiry event on 401 without consuming body", async () => 
   await expect(updateCart(1, "D2114", "remove")).rejects.toThrow(/session expired/i);
   expect(dispatchEvent).toHaveBeenCalledOnce();
   expect(json).not.toHaveBeenCalled();
+});
+
+test("buildClaudeCommand builds safe PowerShell and Bash setup commands", () => {
+  const ps = buildClaudeCommand(
+    { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: null },
+    "https://rithesh-twiggy-genie-app.up.railway.app/anything",
+    "powershell",
+  );
+  expect(ps).toContain("https://rithesh-twiggy-genie-app.up.railway.app/api/eval/token");
+  expect(ps).toContain("https://rithesh-twiggy-genie-app.up.railway.app/mcp");
+  expect(ps).toContain('"budget":500');
+  expect(ps).toContain("Remove-Variable t");
+  const sh = buildClaudeCommand(
+    { diet: "jain", allergens: ["dairy", "soy"], city: "O'Brien City", budget: 750 },
+    "https://example.test",
+    "bash",
+  );
+  expect(sh).toContain('"budget":750');
+  expect(sh).toContain("O'\\''Brien City");
+  expect(sh).toContain("unset t");
 });
