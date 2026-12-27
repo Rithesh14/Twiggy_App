@@ -629,7 +629,13 @@ export function Genie({
         <section className="chat surface" aria-label="Conversation">
           <div className="spread channel">
             <div className="choices">
-              <SignalOrb state={orbState} size="sm" speechActive={speechActive} />
+              <SignalOrb
+                state={orbState}
+                size="sm"
+                speechActive={speechActive}
+                levelRef={voice.audioLevelRef}
+                speechTick={voice.speechTick}
+              />
               <h2>Chat with Genie</h2>
               {badge && <span className={`status-pill ${badge.tone}`}>{badge.label}</span>}
             </div>

@@ -1,6 +1,7 @@
 import { chatSchema } from "@twiggy/contracts";
 import { afterEach, expect, test, vi } from "vitest";
 import { groupRequest, sameReview } from "../src/genie/groupApi.ts";
+import { toHinglish } from "../src/genie/hinglish.ts";
 import {
   buildClaudeCommand,
   timeline,
@@ -230,4 +231,13 @@ test("buildClaudeCommand builds safe PowerShell and Bash setup commands", () => 
   expect(sh).toContain('"budget":750');
   expect(sh).toContain("O'\\''Brien City");
   expect(sh).toContain("unset t");
+});
+
+test("toHinglish converts Devanagari hi-IN speech to natural Roman Hinglish", () => {
+  expect(toHinglish("डोसा है क्या खाने को")).toBe("dosa hai kya khane ko");
+  expect(toHinglish("दो मसाला डोसा दिखाओ")).toBe("do masala dosa dikhao");
+  expect(toHinglish("शो मी डोसा अंडर 300")).toBe("show me dosa under 300");
+  expect(toHinglish("बिना मूंगफली के पनीर 300 से कम।")).toBe("bina moongfali ke paneer 300 se kam");
+  expect(toHinglish("Dosa है क्या खाने को")).toBe("Dosa hai kya khane ko");
+  expect(toHinglish("पसंद")).toBe("pasand");
 });

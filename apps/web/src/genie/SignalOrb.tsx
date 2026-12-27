@@ -14,7 +14,7 @@ void main() {
 `;
 
 // Volumetric matte-velvet fluid-cloud sphere (inspired by React Bits Signal Orb; zero deps).
-// Tuned for Twiggy's warm culinary palette on light porcelain surfaces.
+// Responds with organic liquid radial wobble to live mic volume during listening and speech.
 const FRAG = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -60,18 +60,22 @@ float fbm(vec2 p) {
   return v;
 }
 
-float speechRipple(float angle, float t, float energy) {
+float organicWobble(float angle, float t, float energy) {
   float wave =
-    0.42 * sin(angle * 2.0 - t * 2.4) +
-    0.30 * sin(angle * 3.0 + t * 3.1) +
-    0.18 * sin(angle * 5.0 - t * 4.2) +
-    0.10 * sin(angle * 7.0 + t * 5.5);
-  return wave * (0.018 + 0.068 * energy);
+    0.46 * sin(angle * 2.0 - t * 2.8) +
+    0.32 * sin(angle * 3.0 + t * 3.6) +
+    0.22 * cos(angle * 4.0 - t * 4.3) +
+    0.12 * sin(angle * 5.0 + t * 5.4);
+  return wave * (0.012 + 0.092 * energy);
 }
 
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float t = uTime;
+
+  // Subtle fluid drift when actively hearing voice (ChatGPT-like live buoyancy).
+  float active = max(uListen, uSpeak);
+  p += vec2(sin(t * 2.3), cos(t * 2.9)) * (0.02 * uEnergy * active);
 
   // Thinking gently flattens the orb and rolls a smooth crest across its outline.
   float swell = 0.5 + 0.5 * sin(t * 2.1);
@@ -84,10 +88,11 @@ void main() {
   float angle = atan(pt.y, pt.x);
 
   float baseR = 0.84 + 0.006 * sin(t * 2.0);
-  baseR += uListen * (0.024 + 0.052 * uEnergy);
-  baseR -= uSpeak * 0.018;
-  float ripple = uSpeak * speechRipple(angle, t, uEnergy);
-  float targetR = min(0.92, baseR + ripple);
+  baseR -= uListen * 0.025;
+  baseR += uListen * (0.055 * uEnergy);
+  baseR -= uSpeak * 0.03;
+  float wobble = (uListen * 1.15 + uSpeak * 0.95) * organicWobble(angle, t, uEnergy);
+  float targetR = clamp(baseR + wobble, 0.62, 0.94);
 
   float d = r - targetR;
   float aa = max(fwidth(d), 0.006);
@@ -108,24 +113,24 @@ void main() {
   float sn = sin(twist);
   vec2 q = mat2(cs, -sn, sn, cs) * (np * (1.0 + 0.8 * arc));
 
-  vec2 drift = vec2(t * 0.24, -t * 0.14 + uListen * 0.18 + uSpeak * 0.12);
+  vec2 drift = vec2(t * 0.24, -t * 0.14 + uListen * 0.22 + uSpeak * 0.16);
   vec2 warp = vec2(
     fbm(q * 1.4 + drift),
     fbm(q * 1.4 - drift.yx + vec2(3.1, 1.4))
   );
-  vec2 flow = q * 1.65 + (warp - 0.5) * (1.25 + 0.35 * uEnergy);
+  vec2 flow = q * 1.65 + (warp - 0.5) * (1.25 + 0.58 * uEnergy);
   float vapor = fbm(flow + vec2(0.0, t * 0.18));
   float wisps = fbm(flow * vec2(2.6, 6.4) + vec2(t * 0.28, -t * 0.12));
 
   // Thinking rolls a soft horizontal luminous band through the sphere.
   float band = exp(-pow((np.y - 0.18 * sin(np.x * 2.1 - t * 2.8)) * 2.9, 2.0));
   float lift = mix(vapor * 0.72 + wisps * 0.28, mix(vapor, band, 0.58), uThink);
-  lift = smoothstep(0.24, 0.82, lift + 0.14 * np.y + 0.12 * uEnergy * (uListen + uSpeak));
+  lift = smoothstep(0.24, 0.82, lift + 0.14 * np.y + 0.16 * uEnergy * active);
 
-  vec3 mist = mix(uLight, vec3(1.0, 0.97, 0.93), 0.62);
+  vec3 mist = mix(uLight, vec3(1.0, 0.96, 0.91), 0.58);
   vec3 albedo = mix(uDeep, uTint, smoothstep(0.08, 0.68, lift));
   albedo = mix(albedo, uLight, smoothstep(0.46, 0.88, lift) * 0.84);
-  albedo = mix(albedo, mist, smoothstep(0.76, 1.0, lift) * (0.48 + 0.2 * uEnergy));
+  albedo = mix(albedo, mist, smoothstep(0.76, 1.0, lift) * (0.48 + 0.22 * uEnergy));
 
   // Matte wrapped diffuse lighting — zero hard plastic specular dot.
   vec3 n = normalize(vec3(np, z));
@@ -135,11 +140,11 @@ void main() {
   vec3 col = albedo * shade;
 
   // Soft lit-hemisphere veil, bottom bounce fill, and squared Fresnel rim.
-  col = mix(col, mist, smoothstep(0.66, 1.0, key) * 0.16);
+  col = mix(col, mist, smoothstep(0.66, 1.0, key) * 0.15);
   float fill = max(0.0, dot(n, normalize(vec3(0.48, -0.58, 0.55))));
   col += uTint * fill * (0.16 + 0.55 * arc) * 0.48;
   float rim = arc * arc;
-  col = mix(col, uLight, rim * (0.34 + 0.22 * uListen + 0.18 * uSpeak));
+  col = mix(col, uLight, rim * (0.34 + 0.26 * uListen + 0.2 * uSpeak));
 
   // Subtle film-grain dithering kills gradient banding without looking noisy.
   float grain = (hash(gl_FragCoord.xy + fract(t) * 97.0) - 0.5) * 0.055 * (1.0 - uSmall);
@@ -161,7 +166,7 @@ const HERB_DEEP: RGB = [0.045, 0.125, 0.088]; // deep forest-pine
 
 const VELOCITY: Record<OrbState, number> = {
   idle: 0.08,
-  listening: 0.44,
+  listening: 0.48,
   thinking: 0.82,
   speaking: 0.94,
 };
@@ -200,14 +205,18 @@ export function SignalOrb({
   state,
   size = "lg",
   speechActive = false,
+  levelRef,
+  speechTick = 0,
 }: {
   state: OrbState;
   size?: "sm" | "lg";
   speechActive?: boolean;
+  levelRef?: { readonly current: number };
+  speechTick?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const propsRef = useRef({ state, speechActive });
-  propsRef.current = { state, speechActive };
+  const propsRef = useRef({ state, speechActive, levelRef, speechTick });
+  propsRef.current = { state, speechActive, levelRef, speechTick };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -270,6 +279,8 @@ export function SignalOrb({
     let speak = propsRef.current.state === "speaking" ? 1 : 0;
     let vel = VELOCITY[propsRef.current.state];
     let energy = 0;
+    let burst = 0;
+    let seenTick = propsRef.current.speechTick;
     let time = 1.4; // Start on a balanced sculpted cloud crest.
     let last = performance.now();
     let lost = false;
@@ -287,21 +298,33 @@ export function SignalOrb({
       last = now;
       const cur = propsRef.current;
       const k = 1 - Math.exp(-dt * 7.5);
-      const ke = 1 - Math.exp(-dt * 16);
+
+      if (cur.speechTick !== seenTick) {
+        seenTick = cur.speechTick;
+        burst = Math.min(1, burst + 0.62);
+      }
+      burst *= Math.exp(-dt * 4.2);
 
       listen += ((cur.state === "listening" ? 1 : 0) - listen) * k;
       think += ((cur.state === "thinking" ? 1 : 0) - think) * k;
       speak += ((cur.state === "speaking" ? 1 : 0) - speak) * k;
       vel += (VELOCITY[cur.state] - vel) * k;
 
+      const mic = cur.levelRef?.current ?? 0;
       const targetEnergy =
         cur.state === "speaking"
-          ? 0.18 + 0.66 * Math.abs(Math.sin(time * 8.0) * Math.sin(time * 5.4 + 0.72))
+          ? 0.24 + 0.68 * Math.abs(Math.sin(time * 8.0) * Math.sin(time * 5.4 + 0.72))
           : cur.state === "listening"
-            ? (cur.speechActive ? 0.56 : 0.24) + 0.16 * Math.sin(time * 5.0)
+            ? Math.max(
+                mic,
+                burst * 0.78,
+                (cur.speechActive ? 0.34 : 0.08) + 0.08 * Math.sin(time * 3.8),
+              )
             : 0;
-      energy += (reduce ? 0 : targetEnergy - energy) * ke;
-      if (!reduce) time += dt * vel * 1.15;
+      // Fast attack on syllables, soft fluid settle between words.
+      const energyRate = targetEnergy > energy ? 20 : 6.5;
+      energy += ((reduce ? 0 : targetEnergy) - energy) * (1 - Math.exp(-dt * energyRate));
+      if (!reduce) time += dt * (vel + (listen + speak) * energy * 1.1) * 1.15;
 
       const tint = blend(WARM_TINT, HERB_TINT, speak);
       const light = blend(WARM_LIGHT, HERB_LIGHT, speak);

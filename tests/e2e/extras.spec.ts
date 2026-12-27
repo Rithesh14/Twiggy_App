@@ -384,7 +384,8 @@ test("single mic button streams, prefers on-device speech and commits on hung st
     maxAlternatives: 1,
   });
 
-  // Hinglish maps to en-IN and commits captured words even when Chrome hangs after stop().
+  // Hinglish uses hi-IN under the hood so Hindi words like "hai kya khane ko" aren't dropped,
+  // and transliterates Devanagari output into natural Roman Hinglish.
   await input.fill("");
   await langSelect.selectOption("hinglish");
   await page.evaluate(() => sessionStorage.setItem("mode", "hung"));
@@ -394,13 +395,13 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toHaveValue("mujhe dosa chahiye");
   expect(
     JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}").lang,
-  ).toBe("en-IN");
+  ).toBe("hi-IN");
   expect(posts).toBe(0);
 
   // Reload in the same signed-in session to test on-device available()/install() without an extra signup.
   await page.addInitScript(() => {
     const state = {
-      packs: { "en-IN": "downloadable", "hi-IN": "available" } as Record<string, string>,
+      packs: { "hi-IN": "downloadable" } as Record<string, string>,
       calls: [] as Array<{ lang: string; local: boolean }>,
     };
     class LocalEngine {
@@ -428,7 +429,10 @@ test("single mic button streams, prefers on-device speech and commits on hung st
           this.onerror?.({ error: "language-not-supported" });
           return;
         }
-        this.onresult?.({ results: [{ 0: { transcript: "show dosa" }, isFinal: true }] });
+        const phrase =
+          sessionStorage.getItem("phrase") ??
+          (this.lang === "hi-IN" ? "डोसा है क्या खाने को" : "show dosa");
+        this.onresult?.({ results: [{ 0: { transcript: phrase }, isFinal: true }] });
         this.onend?.();
       }
       abort() {}
@@ -441,75 +445,63 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toBeEnabled();
   const installBtn = page.getByRole("button", { name: "Faster on-device" });
 
-  // Downloadable Hinglish (en-IN) stays on cloud speech without nudging an offline downgrade.
-  await expect(installBtn).toHaveCount(0);
-  await expect(page.getByText(/better for Hinglish/i)).toBeVisible();
-  await mic.click();
-  await expect(input).toHaveValue("show dosa");
-  await input.fill("");
-
-  // Switching to Hindi surfaces the opt-in on-device download button (hi-IN already available here).
-  await langSelect.selectOption("hi-IN");
-  await expect(installBtn).toHaveCount(0);
-  await expect(page.getByText(/Stays on device/)).toBeVisible();
-  await mic.click();
-  await expect(input).toHaveValue("show dosa");
-  await input.fill("");
-
-  // Verify downloadable hi-IN handles failed/successful install and runtime eviction safely.
-  await page.evaluate(() => {
-    const s = (window as Window & { __voiceState?: { packs: Record<string, string> } })
-      .__voiceState;
-    if (s) s.packs["hi-IN"] = "downloadable";
-  });
-  await langSelect.selectOption("hinglish");
-  await langSelect.selectOption("hi-IN");
+  // Downloadable hi-IN works immediately via cloud and transliterates to Roman Hinglish.
   await expect(installBtn).toBeVisible();
+  await expect(page.getByText(/Hindi → Hinglish/i)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("dosa hai kya khane ko");
+  await input.fill("");
+
+  // Failed install keeps cloud fallback working cleanly.
   await page.evaluate(() => sessionStorage.setItem("failInstall", "1"));
   await installBtn.click();
   await expect(page.getByText(/Couldn’t enable on-device voice/)).toBeVisible();
   await expect(installBtn).toBeVisible();
+
+  // Successful install switches hi-IN to low-latency on-device speech and preserves Hinglish conversion.
   await page.evaluate(() => sessionStorage.removeItem("failInstall"));
   await installBtn.click();
   await expect(page.getByText(/On-device voice ready/)).toBeVisible();
   await expect(page.getByText(/Stays on device/)).toBeVisible();
   await mic.click();
-  await expect(input).toHaveValue("show dosa");
+  await expect(input).toHaveValue("dosa hai kya khane ko");
   await input.fill("");
+
+  // Runtime pack eviction never silently downgrades to cloud speech.
   await page.evaluate(() => sessionStorage.setItem("evict", "1"));
   await mic.click();
   await expect(page.getByText(/On-device voice unavailable/)).toBeVisible();
   await expect(input).toHaveValue("");
   await expect(installBtn).toBeVisible();
 
-  // Even when en-IN local pack is installed, Hinglish defaults to cloud speech; on-device is opt-in.
+  // Switching to Hindi keeps raw Devanagari text.
   await page.evaluate(() => {
     const s = (window as Window & { __voiceState?: { packs: Record<string, string> } })
       .__voiceState;
-    if (s) s.packs["en-IN"] = "available";
+    if (s) s.packs["hi-IN"] = "available";
   });
   await langSelect.selectOption("hi-IN");
-  await langSelect.selectOption("hinglish");
+  await expect(installBtn).toHaveCount(0);
+  await expect(page.getByText(/Stays on device/)).toBeVisible();
+  await mic.click();
+  await expect(input).toHaveValue("डोसा है क्या खाने को");
+  await input.fill("");
+
+  // Manual toggle lets users flip between on-device and browser cloud speech anytime.
+  await page.getByRole("button", { name: "Use browser speech" }).click();
   await expect(page.getByRole("button", { name: "Use on-device" })).toBeVisible();
   await mic.click();
-  await expect(input).toHaveValue("show dosa");
-  await input.fill("");
-  await page.getByRole("button", { name: "Use on-device" }).click();
-  await expect(page.getByRole("button", { name: "Use browser speech" })).toBeVisible();
-  await mic.click();
-  await expect(input).toHaveValue("show dosa");
-  await input.fill("");
+  await expect(input).toHaveValue("डोसा है क्या खाने को");
 
   const calls = await page.evaluate(
     () => (window as Window & { __voiceState?: { calls: unknown[] } }).__voiceState?.calls,
   );
   expect(calls).toEqual([
-    { lang: "en-IN", local: false },
+    { lang: "hi-IN", local: false },
     { lang: "hi-IN", local: true },
     { lang: "hi-IN", local: true },
     { lang: "hi-IN", local: true },
-    { lang: "en-IN", local: false },
-    { lang: "en-IN", local: true },
+    { lang: "hi-IN", local: false },
   ]);
   expect(posts).toBe(0);
 });

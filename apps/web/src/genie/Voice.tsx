@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toHinglish } from "./hinglish.ts";
 import { SignalOrb } from "./SignalOrb.tsx";
 
 type Listener = {
@@ -49,9 +50,14 @@ function canProbeLocal(engine: Engine): engine is Engine & {
   return !(native && /HeadlessChrome\//.test(navigator.userAgent));
 }
 
-function recognitionLang(language: string) {
-  // Web Speech API has no separate Hinglish BCP-47 tag; en-IN handles Indian English + code-switching.
-  return language === "hinglish" ? "en-IN" : language;
+function recognitionLang(_language: string) {
+  // Chrome's en-IN recognizer drops Hindi words ("Dosa hai kya khane ko" -> "dosa").
+  // Use hi-IN for both Hinglish (transliterated to Roman) and Hindi (kept in Devanagari).
+  return "hi-IN";
+}
+
+function formatTranscript(language: string, text: string) {
+  return language === "hinglish" ? toHinglish(text) : text;
 }
 
 function composeText(finalText: string, interimText: string) {
@@ -61,7 +67,7 @@ function composeText(finalText: string, interimText: string) {
 const unavailable = "Voice input isn’t supported in this browser. Try Chrome or Edge, or type.";
 const denied = "Microphone access denied. You can still type.";
 const MAX_CAPTURE_MS = 20000;
-const STOP_GRACE_MS = 450;
+const STOP_GRACE_MS = 180;
 
 function voiceError(code: string) {
   switch (code) {
@@ -106,12 +112,13 @@ export function useVoice({
 }) {
   const [hasEngine] = useState(() => !!recognition());
   const [localStatus, setLocalStatus] = useState<LocalStatus>("checking");
-  // Default Hinglish to browser cloud speech: Chrome's compact offline en-IN pack drops Hindi words.
-  const [preferLocal, setPreferLocal] = useState<Record<string, boolean>>({});
+  // Allow flipping between low-latency on-device hi-IN and cloud hi-IN.
+  const [preferCloud, setPreferCloud] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [liveFinal, setLiveFinal] = useState("");
   const [liveInterim, setLiveInterim] = useState("");
+  const [speechTick, setSpeechTick] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const current = useRef<Listener | null>(null);
   const playback = useRef<SpeechSynthesisUtterance | null>(null);
@@ -123,9 +130,68 @@ export function useVoice({
   const localUsedRef = useRef(false);
   const langRef = useRef(language);
   langRef.current = language;
-  const allowLocal = language === "hi-IN" || !!preferLocal[language];
+  const allowLocal = !preferCloud[language];
   const allowLocalRef = useRef(allowLocal);
   allowLocalRef.current = allowLocal;
+  const audioLevelRef = useRef(0);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const levelRafRef = useRef(0);
+
+  const stopAudioMeter = useCallback(() => {
+    cancelAnimationFrame(levelRafRef.current);
+    levelRafRef.current = 0;
+    audioLevelRef.current = 0;
+    const stream = audioStreamRef.current;
+    audioStreamRef.current = null;
+    if (stream) {
+      for (const track of stream.getTracks()) track.stop();
+    }
+    const ctx = audioCtxRef.current;
+    audioCtxRef.current = null;
+    void ctx?.close?.().catch(() => {});
+  }, []);
+
+  const startAudioMeter = useCallback((expected: Listener) => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") return;
+    navigator.mediaDevices
+      .getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
+      .then((stream) => {
+        if (current.current !== expected) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        audioStreamRef.current = stream;
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+        void ctx.resume?.();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.5;
+        source.connect(analyser);
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (current.current !== expected) return;
+          analyser.getByteTimeDomainData(bins);
+          let sum = 0;
+          for (let i = 0; i < bins.length; i++) {
+            const v = ((bins[i] ?? 128) - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / bins.length);
+          // Quiet room (~0.015) -> 0, normal voice (~0.12-0.25) -> 0.65-1.0.
+          audioLevelRef.current = Math.max(0, Math.min(1, (rms - 0.015) * 6.8));
+          levelRafRef.current = requestAnimationFrame(tick);
+        };
+        levelRafRef.current = requestAnimationFrame(tick);
+      })
+      .catch(() => {
+        // Best-effort orb amplitude only; SpeechRecognition reports real mic errors.
+      });
+  }, []);
 
   const updateLocalStatus = useCallback((next: LocalStatus) => {
     localStatusRef.current = next;
@@ -177,6 +243,7 @@ export function useVoice({
     const listener = current.current;
     current.current = null;
     clearTimeout(timer.current);
+    stopAudioMeter();
     resetLive();
     try {
       listener?.abort();
@@ -184,7 +251,7 @@ export function useVoice({
       setNotice("Check your microphone controls before retrying.");
     }
     setListening(false);
-  }, [resetLive]);
+  }, [resetLive, stopAudioMeter]);
 
   const stop = useCallback(() => {
     const r = current.current;
@@ -195,6 +262,7 @@ export function useVoice({
       const captured = composeText(finalRef.current, interimRef.current);
       current.current = null;
       clearTimeout(timer.current);
+      stopAudioMeter();
       resetLive();
       setListening(false);
       try {
@@ -207,7 +275,7 @@ export function useVoice({
     try {
       if (typeof r.stop === "function") {
         stopRequestedRef.current = true;
-        // Wait briefly for the browser's final onresult/onend; if it hangs, commit captured words.
+        // Wait briefly for final onresult/onend; commit captured words quickly if Chrome stalls.
         timer.current = window.setTimeout(finishWithCaptured, STOP_GRACE_MS);
         r.stop();
         return;
@@ -216,7 +284,7 @@ export function useVoice({
       // Fall through to commit captured words and abort.
     }
     finishWithCaptured();
-  }, [commit, resetLive]);
+  }, [commit, resetLive, stopAudioMeter]);
 
   const mute = useCallback(() => {
     if (playback.current) {
@@ -297,14 +365,19 @@ export function useVoice({
             interim = interim ? `${interim} ${text}` : text;
           }
         }
-        const finalText = [...finals.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([, t]) => t)
-          .join(" ");
+        const finalText = formatTranscript(
+          langRef.current,
+          [...finals.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, t]) => t)
+            .join(" "),
+        );
+        const formattedInterim = formatTranscript(langRef.current, interim);
         finalRef.current = finalText;
-        interimRef.current = interim;
+        interimRef.current = formattedInterim;
         setLiveFinal(finalText);
-        setLiveInterim(interim);
+        setLiveInterim(formattedInterim);
+        setSpeechTick((n) => n + 1);
       };
       r.onerror = (e) => {
         if (current.current !== r) return;
@@ -312,6 +385,7 @@ export function useVoice({
           const captured = composeText(finalRef.current, interimRef.current);
           current.current = null;
           clearTimeout(timer.current);
+          stopAudioMeter();
           resetLive();
           setListening(false);
           if (captured) return commit(captured);
@@ -343,6 +417,7 @@ export function useVoice({
           : finalRef.current;
         current.current = null;
         clearTimeout(timer.current);
+        stopAudioMeter();
         resetLive();
         setListening(false);
         commit(captured);
@@ -353,6 +428,8 @@ export function useVoice({
         stop();
       }, MAX_CAPTURE_MS);
       r.start();
+      // Start orb amplitude meter after r.start() so it adds zero recognition startup latency.
+      startAudioMeter(r);
     } catch (e) {
       cancel();
       setNotice(voiceError(e instanceof Error ? e.name : ""));
@@ -363,7 +440,7 @@ export function useVoice({
     cancel();
     setNotice("");
     try {
-      const targetLang = recognitionLang(language);
+      const targetLang = language === "hinglish" ? "en-IN" : "hi-IN";
       const baseLang = targetLang.split("-")[0]?.toLowerCase();
       const synth = window.speechSynthesis;
       const voices =
@@ -427,7 +504,7 @@ export function useVoice({
         if (langRef.current !== chosen) return;
         if (ready) {
           updateLocalStatus("available");
-          setPreferLocal((prev) => ({ ...prev, [chosen]: true }));
+          setPreferCloud((prev) => ({ ...prev, [chosen]: false }));
           setNotice("On-device voice ready.");
         } else {
           updateLocalStatus("downloadable");
@@ -446,15 +523,16 @@ export function useVoice({
     hasEngine,
     localStatus,
     usingLocal: allowLocal && localStatus === "available",
-    canToggleLocal: language === "hinglish" && localStatus === "available",
+    canToggleLocal: localStatus === "available",
     toggleLocal: () => {
       cancel();
       setNotice("");
-      setPreferLocal((prev) => ({ ...prev, [language]: !prev[language] }));
+      setPreferCloud((prev) => ({ ...prev, [language]: !prev[language] }));
     },
-    canInstallLocal:
-      language === "hi-IN" && localStatus === "downloadable" && !!recognition()?.install,
+    canInstallLocal: localStatus === "downloadable" && !!recognition()?.install,
     installLocal,
+    audioLevelRef,
+    speechTick,
     disabled: disabled || hasDraft,
     language,
     setLanguage: (next: string) => {
@@ -488,7 +566,13 @@ export function VoiceStatus({ voice }: { voice: VoiceController }) {
           title="Tap to finish"
           onClick={voice.toggle}
         >
-          <SignalOrb state="listening" size="lg" speechActive={hasWords} />
+          <SignalOrb
+            state="listening"
+            size="lg"
+            speechActive={hasWords}
+            levelRef={voice.audioLevelRef}
+            speechTick={voice.speechTick}
+          />
         </button>
         <div className="voice-live-copy">
           <div className="spread voice-live-head">
@@ -586,10 +670,10 @@ export function VoiceMeta({ voice }: { voice: VoiceController }) {
           ? "Downloading on-device voice…"
           : voice.usingLocal
             ? voice.language === "hinglish"
-              ? "On-device speech (Hinglish) · May miss Hindi words"
+              ? "On-device Hindi → Hinglish · Stays on device"
               : "On-device speech (हिन्दी Devanagari) · Stays on device"
             : voice.language === "hinglish"
-              ? "Browser speech (better for Hinglish) · Audio goes to browser vendor"
+              ? "Browser Hindi → Hinglish · Audio goes to browser vendor"
               : "Browser speech (हिन्दी Devanagari) · Audio goes to browser vendor";
   return (
     <div className="voice-meta">
