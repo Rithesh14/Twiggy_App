@@ -459,7 +459,7 @@ test("single mic button streams, prefers on-device speech and commits on hung st
 
   // Hinglish defaults to cloud en-IN (no install nag for the compact offline pack).
   await expect(installBtn).toHaveCount(0);
-  await expect(page.getByText(/Browser English\/Hinglish/i)).toBeVisible();
+  await expect(page.getByText(/Smart Hinglish/i)).toBeVisible();
   await mic.click();
   await expect(input).toHaveValue("show dosa");
   await input.fill("");

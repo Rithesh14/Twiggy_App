@@ -1,17 +1,20 @@
 """Authenticated browser adapters for turns, snapshots and committed event replay."""
 
 import asyncio
+import base64
+import binascii
 import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
-from pydantic import ValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool as run
 
-from .accounts import Limits, read_json
+from .accounts import Limits, decode, read_json
 from .auth import Denied
 from .availability import minute_ist
 from .config import Settings
@@ -23,6 +26,16 @@ from .genie.client import Data, Offline, Tools
 from .genie.controller import Controller, Reply, Turn, closed_menu, present, require
 from .genie.hinglish import SIGNAL, localize
 from .genie.language import Google
+
+_VOICE_MIMES = frozenset({"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"})
+_MAX_VOICE_BODY = 1_100_000
+
+
+class VoiceClip(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    audio_b64: str = Field(min_length=16, max_length=1_000_000)
+    mime_type: str = Field(min_length=3, max_length=80)
+    language: str = Field(pattern=r"^(hinglish|hi-IN)$")
 
 
 def record_reply(state: Data, reply: str, activity: list[Data], user_text: str = "") -> None:
@@ -61,6 +74,40 @@ def register_chat(
         if not actor:
             raise Denied(401, "AUTHENTICATION_REQUIRED")
         return actor, session
+
+    @app.post("/api/voice/transcribe")
+    async def transcribe_voice(r: Request) -> JSONResponse:
+        actor, _ = await authorize(r)
+        limits.check(r, 15, subject=str(actor))
+        if google is None:
+            return JSONResponse(
+                {"ok": False, "reason": "disabled"}, headers={"Cache-Control": "no-store"}
+            )
+        raw = bytearray()
+        async for chunk in r.stream():
+            if len(raw) + len(chunk) > _MAX_VOICE_BODY:
+                raise Denied(413, "INVALID_REQUEST")
+            raw.extend(chunk)
+        types = r.headers.getlist("content-type")
+        if len(types) != 1 or types[0].split(";")[0].strip().lower() != "application/json":
+            raise Denied(415, "INVALID_REQUEST")
+        try:
+            clip = VoiceClip.model_validate(decode(bytes(raw)))
+            audio = base64.b64decode(clip.audio_b64, validate=True)
+        except (ValidationError, binascii.Error, ValueError):
+            raise Denied(400, "INVALID_REQUEST") from None
+        clean_mime = clip.mime_type.split(";", 1)[0].strip().lower()
+        if clean_mime not in _VOICE_MIMES or not 256 <= len(audio) <= 750_000:
+            raise Denied(400, "INVALID_REQUEST")
+        try:
+            text = await asyncio.wait_for(
+                google.transcribe(clip.audio_b64, clean_mime, clip.language), timeout=10
+            )
+        except (httpx.HTTPError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
+            return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
+        if not text:
+            return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "text": text}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/chat")
     async def snapshot(r: Request) -> Data:

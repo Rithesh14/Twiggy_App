@@ -312,7 +312,13 @@
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: radial-gradient(closest-side, var(--so-high) 12%, var(--so-low) 78%, transparent 85%);
+  background: radial-gradient(
+    circle at 34% 32%,
+    var(--so-high) 0%,
+    var(--so-low) 46%,
+    #381610 80%,
+    transparent 86%
+  );
 }
 
 .signal-orb__surface[data-ready] {

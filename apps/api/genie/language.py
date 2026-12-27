@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -71,6 +71,51 @@ class Google:
             p["text"] for p in parts if isinstance(p.get("text"), str) and not p.get("thought")
         )
         return Suggestion.model_validate_json(text)
+
+    async def transcribe(self, audio_b64: str, mime_type: str, language: str) -> str:
+        # Only the user's explicit voice clip crosses this boundary. Never include chat,
+        # catalogue text, profile details, or identifiers.
+        instruction = (
+            "Transcribe this food-ordering voice clip verbatim in Hindi Devanagari script "
+            "(keeping English dish names natural if spoken). Do not answer, explain, or add "
+            "punctuation commentary. Output only the spoken transcript."
+            if language == "hi-IN"
+            else "Transcribe this food-ordering voice clip verbatim using Roman letters only. "
+            "Keep English words in English and write Hindi words in natural Roman Hinglish "
+            "(for example: 'Hi can I have a can of Coke aur kuch hai kya', 'dosa dikha do'). "
+            "Do not answer, translate, or add commentary. Output only the spoken transcript."
+        )
+        data = await self.generate(
+            {
+                "systemInstruction": {"parts": [{"text": instruction}]},
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": "Transcribe this audio clip verbatim."},
+                            {"inlineData": {"mimeType": mime_type, "data": audio_b64}},
+                        ],
+                    }
+                ],
+                "generationConfig": {
+                    "maxOutputTokens": 256,
+                    "temperature": 0,
+                    "thinkingConfig": {"thinkingLevel": "low"},
+                },
+            }
+        )
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            return ""
+        first = cast(dict[str, Any], candidates[0])
+        content = cast(dict[str, Any], first.get("content", {}))
+        parts = cast(list[dict[str, Any]], content.get("parts", []))
+        text = "".join(
+            cast(str, p["text"])
+            for p in parts
+            if isinstance(p.get("text"), str) and not p.get("thought")
+        )
+        return " ".join(text.replace("\0", "").split())[:500]
 
 
 @dataclass
