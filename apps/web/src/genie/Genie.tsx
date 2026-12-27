@@ -658,11 +658,6 @@ export function Genie({
           </nav>
         </div>
         <div className="prefs-meta">
-          {chat?.clock && (
-            <small>
-              {chat.clock.fixed ? "Demo time" : "Local time"} · {chat.clock.time} IST
-            </small>
-          )}
           {profile.locationSource === "address" && <small>ETA from saved location</small>}
           {profile.locationSource === "city_median" && (
             <small>

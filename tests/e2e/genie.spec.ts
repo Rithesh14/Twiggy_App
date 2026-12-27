@@ -79,10 +79,10 @@ test("a signed-in shopper can browse, edit and approve a live cart across tabs",
   for (const offer of await offers.all()) {
     await expect(offer.getByText(/^ETA (?:[0-9]|1[0-9]|2[0-5]) min$/)).toBeVisible();
   }
-  await test.step("mobile delivery cards expose server time, prep and travel", async () => {
+  await test.step("mobile delivery cards expose kitchen hours, prep and travel", async () => {
     const previous = page.viewportSize();
     await page.setViewportSize({ width: 360, height: 740 });
-    await expect(page.getByText("Demo time · 19:00 IST")).toBeVisible();
+    await expect(page.getByText(/Demo time/)).toHaveCount(0);
     const offer = page.locator(".offer").first();
     await expect(offer).toContainText(/Open · Closes at (23|02):00/);
     await expect(offer).toContainText(/km/);
