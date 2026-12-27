@@ -453,6 +453,21 @@
 .point-error {
   color: var(--err-ink);
 }
+.point-address {
+  margin-top: 0.25rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+.point-note {
+  margin-top: 0.25rem;
+  color: var(--warn-ink, var(--err-ink));
+}
+.point-attrib {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted, var(--ink-2));
+  font-size: 0.72rem;
+}
 
 .account-form label:not(.inline-flex) {
   display: grid;

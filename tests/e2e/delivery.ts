@@ -5,6 +5,13 @@ import { expect, test, type Page } from "@playwright/test";
 export async function checkLocation(page: Page) {
   const context = page.context();
   await test.step("location requires confirmation, survives reload and can be removed", async () => {
+    await page.route("**/api/location/reverse", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ resolved: false, address: null, city: null, raw_city: null }),
+      }),
+    );
     await context.grantPermissions(["geolocation"]);
     // Avoid the synthetic Bengaluru fixture center (12.97, 77.59) when CATALOGUE_DIR is unset.
     const point = { latitude: 12.98, longitude: 77.61 };
@@ -16,6 +23,7 @@ export async function checkLocation(page: Page) {
     await locate.click();
     await expect(save).toBeDisabled();
     await expect(confirm).toBeVisible();
+    await expect(page.getByText(/Near 12\.9800, 77\.6100/)).toBeVisible();
     await page.getByLabel("Delivery address").fill("Changed destination");
     await expect(confirm).toHaveCount(0);
     await locate.click();
@@ -34,6 +42,58 @@ export async function checkLocation(page: Page) {
       address: "Changed destination",
       locationSource: "city_median",
     });
+    await page.unroute("**/api/location/reverse");
+  });
+  await test.step("reverse geocode shows detected location and updates address and city", async () => {
+    await page.getByRole("button", { name: "Edit profile" }).click();
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation({ latitude: 12.9716, longitude: 77.5946, accuracy: 35 });
+    await page.route("**/api/location/reverse", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          resolved: true,
+          address: "Vittal Mallya Road, Sampangirama Nagar, Bengaluru 560027",
+          city: "Bengaluru",
+          raw_city: "Bengaluru",
+        }),
+      }),
+    );
+    await page.getByLabel("City").selectOption("Mumbai");
+    await page.getByRole("button", { name: "Use my current location" }).click();
+    await expect(
+      page.getByText("Vittal Mallya Road, Sampangirama Nagar, Bengaluru 560027"),
+    ).toBeVisible();
+    await expect(page.getByText(/OpenStreetMap contributors/)).toBeVisible();
+    await page.getByRole("button", { name: "Confirm delivery location" }).click();
+    await expect(page.getByLabel("Delivery address")).toHaveValue(
+      "Vittal Mallya Road, Sampangirama Nagar, Bengaluru 560027",
+    );
+    await expect(page.getByLabel("City")).toHaveValue("Bengaluru");
+    await page.unroute("**/api/location/reverse");
+
+    await page.route("**/api/location/reverse", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          resolved: true,
+          address: "MG Road, Hampankatta, Mangaluru 575001",
+          city: null,
+          raw_city: "Mangaluru",
+        }),
+      }),
+    );
+    await page.getByRole("button", { name: "Use my current location" }).click();
+    await expect(page.getByText(/outside Twiggy’s 6 delivery cities/i)).toBeVisible();
+    await page.getByRole("button", { name: "Confirm delivery location" }).click();
+    await expect(page.getByLabel("Delivery address")).toHaveValue(
+      "MG Road, Hampankatta, Mangaluru 575001",
+    );
+    await expect(page.getByLabel("City")).toHaveValue("Bengaluru");
+    await page.unroute("**/api/location/reverse");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
   });
   await test.step("poor accuracy and denied access leave the city estimate usable", async () => {
     await page.getByRole("button", { name: "Edit profile" }).click();

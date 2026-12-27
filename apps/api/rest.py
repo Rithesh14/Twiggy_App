@@ -12,6 +12,7 @@ from .db.groups import Action, manage
 from .db.identity import IdentityStore
 from .db.memory import configure
 from .db.orders import receipt_estimate
+from .location import Coordinates, reverse_geocode
 from .service import Commerce
 
 
@@ -74,6 +75,17 @@ def register_rest(
             return JSONResponse(data, headers={"Cache-Control": "no-store"})
         except Denial as exc:
             raise Denied(status(exc.code), exc.code) from None
+
+    @app.post("/api/location/reverse")
+    async def reverse_location(r: Request) -> Response:
+        actor = await session(r)
+        limits.check(r, 15, subject=str(actor))
+        try:
+            coords = Coordinates.model_validate(await read_json(r))
+        except ValidationError:
+            raise Denied(400, "INVALID_REQUEST") from None
+        data = await run_in_threadpool(reverse_geocode, coords.latitude, coords.longitude)
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/groups")
     async def group(r: Request) -> Response:

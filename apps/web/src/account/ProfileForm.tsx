@@ -20,7 +20,13 @@ export function ProfileForm({
 }) {
   const [address, setAddress] = useState(profile?.address ?? "");
   const [city, setCity] = useState<string>(profile?.city ?? "");
-  const location = useDeliveryLocation(profile?.locationSource === "address");
+  const location = useDeliveryLocation(
+    profile?.locationSource === "address",
+    (nextAddress, nextCity) => {
+      if (nextAddress) setAddress(nextAddress);
+      if (nextCity) setCity(nextCity);
+    },
+  );
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (location.waiting) return;
@@ -90,13 +96,7 @@ export function ProfileForm({
             </select>
           </label>
         </div>
-        {city && address.trim() ? (
-          location.control
-        ) : (
-          <small className="field-hint">
-            Enter your address and city to choose how delivery time is estimated.
-          </small>
-        )}
+        {location.control}
         {profile && (
           <small className="field-hint">
             Changing city, diet, allergens or budget clears your basket. Changing location
