@@ -56,23 +56,25 @@ export function Basket({
         )}
         {count === 0 && (
           <div className="empty">
-            <svg
-              viewBox="0 0 104 78"
-              width="84"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <ellipse cx="52" cy="67" rx="40" ry="6" fill="#eceae0" stroke="none" />
-              <path d="M21 29h62l-7 31q-1 5-6 5H34q-5 0-6-5Z" fill="#ffb77d" />
-              <rect x="16" y="25" width="72" height="9" rx="4" fill="#fff9ea" />
-              <path d="m32 27 13-18m27 18L59 9M40 43l2 13m10-13v13m12-13-2 13" />
-            </svg>
+            <span className="empty-icon" aria-hidden="true">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                <path d="M3 6h18" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
+              </svg>
+            </span>
             <strong>Your basket is empty</strong>
-            <p>Pick a dish to see your total and delivery time.</p>
+            <p>Ask Genie or pick a dish to see your total and delivery time.</p>
           </div>
         )}
         {cart.items.map((item, index) => (
@@ -181,7 +183,7 @@ export function Basket({
         {hasBlockers && (
           <p className="footnote warn">Resolve the conflicts above before reviewing.</p>
         )}
-        <p className="footnote">Simulated orders only. No payment or real delivery.</p>
+        <p className="footnote">No real payment or delivery.</p>
       </div>
     </div>
   );

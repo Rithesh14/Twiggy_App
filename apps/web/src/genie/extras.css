@@ -1,67 +1,88 @@
 .genie dialog.extras {
   margin: auto;
-  border-radius: 22px;
-  width: min(94vw, 550px);
-  max-width: 550px;
-  padding: clamp(16px, 4vw, 28px);
+  border-radius: var(--r-xl);
+  width: min(94vw, 540px);
+  max-width: 540px;
+  padding: clamp(18px, 3.5vw, 26px);
   overscroll-behavior: contain;
+  box-shadow: 0 20px 50px rgba(20, 20, 19, 0.16);
 }
+
+.extras h2 {
+  font-size: 1.15rem;
+}
+
+.group-line small {
+  font-size: 0.76rem;
+  color: var(--ink-3);
+}
+
 .extras :where(p, .choices, label, .review, .group-line, details) {
-  margin: 14px 0;
+  margin: 12px 0;
 }
+
+.extras p {
+  font-size: 0.87rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
 .extras label {
   display: block;
-  font-weight: 600;
+  font-size: 0.84rem;
+  font-weight: 550;
+  color: var(--ink);
 }
+
+.extras label small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
 .extras :is(select, input:not([type="checkbox"])) {
   display: block;
   margin-top: 6px;
   width: 100%;
-  border: 1px solid #b4c3b0;
-  border-radius: 10px;
-  padding: 10px;
-  background: white;
+  min-height: 40px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  padding: 8px 11px;
+  background: var(--surface);
   font: inherit;
+  font-size: 0.88rem;
+  font-weight: 400;
   color: var(--ink);
 }
+
+.extras :is(select, input:not([type="checkbox"])):focus-visible {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
+}
+
+.extras input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
 .extras summary {
   cursor: pointer;
-  font-weight: 650;
+  font-weight: 600;
 }
+
 .group-line {
   padding-block: 10px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
+
 .group-line button {
   flex-shrink: 0;
 }
-.prefs {
-  flex-wrap: wrap;
-}
-.voice {
-  padding: 6px 4px;
-  min-height: 34px;
-}
-.voice select {
-  color: var(--ink);
-  background: white;
-  border: 1px solid #b4c3b0;
-  border-radius: 18px;
-  font: inherit;
-  font-size: 0.85rem;
-  max-width: 100%;
-  min-height: 38px;
-  padding: 6px 10px;
-}
+
 @media (max-width: 600px) {
-  .prefs .link,
-  .voice small {
-    font-size: 0.78rem;
-  }
   .prefs .choices.actions {
-    gap: 14px;
-  }
-  .prefs.spread {
     gap: 6px;
   }
 }

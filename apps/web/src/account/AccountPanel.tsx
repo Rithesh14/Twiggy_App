@@ -1,5 +1,3 @@
-import { Platter } from "../Platter.tsx";
-
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import {
   type AccountProfile,
@@ -168,9 +166,9 @@ export function AccountPanel() {
 
   if (unavailable)
     return (
-      <section className="mx-auto my-8 max-w-md rounded-3xl bg-white p-7 shadow-sm">
-        <h2 className="text-xl font-bold">Can’t load your account</h2>
-        <p role="alert" className="my-3">
+      <section className="status-card">
+        <h2>Can’t load your account</h2>
+        <p role="alert" className="status-alert">
           Account service unavailable. Check your connection or server setup and try again.
         </p>
         <button type="button" className="account-primary" onClick={() => setUnavailable(false)}>
@@ -178,29 +176,94 @@ export function AccountPanel() {
         </button>
       </section>
     );
-  if (!ready) return <p className="my-8 text-center">Checking your session…</p>;
+  if (!ready) return <p className="session-loading">Checking your session…</p>;
   const account = (
     <div className={!signedIn ? "welcome" : "profile-wrap"}>
       {!signedIn && (
-        <aside className="poster">
-          <span>TWIGGY KITCHEN</span>
-          <h2>
-            What’s for
-            <br />
-            dinner?
-          </h2>
-          <Platter />
+        <aside className="auth-brand" aria-label="About Twiggy Genie">
+          <div className="auth-brand-body">
+            <div className="auth-mark" aria-hidden="true">
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 13h16a8 8 0 0 1-16 0Z" />
+                <path d="M12 5v4" />
+                <path d="M8 20h8" />
+              </svg>
+            </div>
+            <h2>Order safely with Genie.</h2>
+            <p className="auth-lead">
+              Natural-language food ordering backed by deterministic diet, allergen, budget, and
+              delivery checks.
+            </p>
+            <ul className="auth-points">
+              <li>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span>Allergen and diet guardrails enforced in code</span>
+              </li>
+              <li>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                <span>Live delivery ETA and budget cap on every search</span>
+              </li>
+              <li>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="4" y="4" width="16" height="16" rx="3" />
+                  <path d="m8 12 2.5 2.5L16 9" />
+                </svg>
+                <span>Two-step confirmation on orders above ₹2,000</span>
+              </li>
+            </ul>
+          </div>
+          <p className="auth-meta">6 cities · 120 kitchens · MCP-compatible</p>
         </aside>
       )}
-      <section
-        id="delivery"
-        className="mx-auto my-8 w-full max-w-md rounded-3xl bg-white p-7 shadow-sm sm:p-10"
-        aria-labelledby="account-heading"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <h2 id="account-heading" className="text-2xl font-bold">
-            {signedIn ? "Your profile" : labels[mode]}
-          </h2>
+      <section id="delivery" className="auth-card" aria-labelledby="account-heading">
+        <div className="account-head">
+          <h2 id="account-heading">{signedIn ? "Your profile" : labels[mode]}</h2>
           {profile && (
             <button
               type="button"
@@ -390,7 +453,7 @@ export function AccountPanel() {
                 </button>
               </fieldset>
             </form>
-            <div className="flex flex-wrap gap-4">
+            <div className="auth-switch">
               {(["login", "signup", "confirm"] as const)
                 .filter((option) => option !== mode)
                 .map((option) => (
@@ -414,12 +477,12 @@ export function AccountPanel() {
           </>
         )}
         {!profile && message && (
-          <p aria-live="polite" className="mt-4 text-sm">
+          <p aria-live="polite" className="form-note">
             {message}
           </p>
         )}
         {error && (
-          <p role="alert" className="mt-4 text-sm text-red-800">
+          <p role="alert" className="form-error">
             {error}
           </p>
         )}

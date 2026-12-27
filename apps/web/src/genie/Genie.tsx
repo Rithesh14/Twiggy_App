@@ -1,6 +1,5 @@
 import type { AccountProfile } from "../account/api.ts";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Platter } from "../Platter.tsx";
 import { Basket } from "./Basket.tsx";
 import { type Chat, type Trace, human, money, sendTurn, snapshot, timeline } from "./chat.ts";
 import "./genie.css";
@@ -87,7 +86,8 @@ export function Genie({
   const draftRevision = useRef<number | undefined>(undefined);
   const [expired, setExpired] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [ordersOpen, setOrdersOpen] = useState(true);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const autoOpenedOrders = useRef(false);
   const busy = useRef(false);
   const sheet = useRef<HTMLDialogElement>(null);
   const dialogue = useRef<HTMLDivElement>(null);
@@ -262,6 +262,16 @@ export function Genie({
   );
   const basket = cart && <Basket cart={cart} send={send} hasCard={!!card} disabled={disabled} />;
   const orders = (chat?.recent ?? []).flatMap((id) => chat?.orders?.[id] ?? []);
+  const hasActiveOrder = orders.some((o) => !["DELIVERED", "CANCELLED"].includes(o.status));
+  // Auto-open on a new active order, and stay open after it completes/cancels so the final status remains visible.
+  useEffect(() => {
+    if (hasActiveOrder && !autoOpenedOrders.current) {
+      autoOpenedOrders.current = true;
+      setOrdersOpen(true);
+    } else if (!hasActiveOrder) {
+      autoOpenedOrders.current = false;
+    }
+  }, [hasActiveOrder]);
   const badge = modeBadge(chat);
   const voice = useVoice({
     revision: chat?.revision ?? 0,
@@ -346,16 +356,19 @@ export function Genie({
             <div className="choices">
               <span className="avatar" aria-hidden="true">
                 <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 32 32"
                   aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2.5"
+                  strokeWidth="1.9"
                   strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  <path d="M3 15h26a13 12 0 0 1-26 0ZM11 28h10M11 10c-4-4 4-5 0-8m9 8c-4-4 4-5 0-8" />
+                  <path d="M4 13h16a8 8 0 0 1-16 0Z" />
+                  <path d="M12 5v4" />
+                  <path d="M8 20h8" />
                 </svg>
               </span>
               <h2>Chat with Genie</h2>
@@ -368,14 +381,8 @@ export function Genie({
           <div className="dialogue" ref={dialogue}>
             {!chat?.history?.length && !active && (
               <div className="intro">
-                <Platter />
-                <span className="eyebrow">{profile.city} · MENU</span>
-                <h3>
-                  What are you
-                  <br />
-                  craving today<span>?</span>
-                </h3>
-                <p>Try a dish, a price or a delivery time.</p>
+                <h3>What would you like to order?</h3>
+                <p>Search by dish, spice level, budget, or delivery time.</p>
                 {starters}
               </div>
             )}
@@ -548,18 +555,24 @@ export function Genie({
             <details
               className="orders-strip"
               open={ordersOpen}
-              onToggle={(e) => setOrdersOpen(e.currentTarget.open)}
+              onToggle={(e) => {
+                setOrdersOpen(e.currentTarget.open);
+              }}
             >
-              <summary>Recent orders · {orders.length}</summary>
+              <summary>
+                Recent orders · <span className="num">{orders.length}</span>
+              </summary>
               <div className="orders-grid">
                 {orders.map((o) => (
                   <article className="order" key={o.order_id}>
-                    <div className="spread">
-                      <b>Order · {o.order_id.slice(0, 8)} </b>
-                      <strong className="num">{money(o.total)}</strong>
+                    <div className="order-main">
+                      <b className="order-id num">Order · {o.order_id.slice(0, 8)}</b>
+                      <p className="order-state" data-status={o.status} aria-live="polite">
+                        {human(o.status)}
+                      </p>
+                      <strong className="num order-total">{money(o.total)}</strong>
                     </div>
-                    <p aria-live="polite">{human(o.status)}</p>
-                    <div className="choices">
+                    <div className="order-actions">
                       <button
                         className="link"
                         type="button"
@@ -571,7 +584,7 @@ export function Genie({
                       </button>
                       {["PLACED", "ACCEPTED"].includes(o.status) && (
                         <button
-                          className="link"
+                          className="link order-cancel"
                           type="button"
                           disabled={disabled}
                           aria-label={`Cancel order · ${o.order_id.slice(0, 8)}`}

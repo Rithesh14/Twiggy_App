@@ -32,42 +32,57 @@ export function App() {
     return () => controller.abort();
   }, [checking]);
 
-  const dot = checking ? "bg-amber-500" : status === "API online" ? "bg-emerald-600" : "bg-red-600";
+  const dotClass = checking
+    ? "dot dot-warn"
+    : status === "API online"
+      ? "dot dot-ok"
+      : "dot dot-err";
 
   return (
-    <main className="app">
+    <div className="shell">
       <header className="masthead">
-        <svg aria-hidden="true" viewBox="0 0 76 64" width="46">
-          <path d="M5 31h66a33 27 0 0 1-66 0" fill="#ef6735" />
-          <path
-            d="M7 32h62M28 58h20M24 21c-7-7 7-10 0-17M38 21c-7-7 7-10 0-17"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-          <path d="M58 2q1 10 11 11-10 1-11 11-1-10-11-11Q57 12 58 2" fill="#ef6735" />
-        </svg>
-        <h1>Twiggy Genie</h1>
-        <div className="health">
-          <p role="status" className="flex items-center gap-2 font-semibold">
-            <span className={`size-2.5 rounded-full ${dot}`} />
-            {status}
-          </p>
-          <button
-            type="button"
-            className="account-link"
-            onClick={() => setStatus("Checking API…")}
-            disabled={checking}
-          >
-            Check again
-          </button>
+        <div className="masthead-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 13h16a8 8 0 0 1-16 0Z" />
+                <path d="M12 5v4" />
+                <path d="M8 20h8" />
+              </svg>
+            </span>
+            <h1>Twiggy Genie</h1>
+            <span className="masthead-sep" aria-hidden="true" />
+            <p className="demo-note">Simulation · No real payments or deliveries</p>
+          </div>
+          <div className="health">
+            <p role="status" className="health-status">
+              <span className={dotClass} aria-hidden="true" />
+              {status}
+            </p>
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => setStatus("Checking API…")}
+              disabled={checking}
+            >
+              Check again
+            </button>
+          </div>
         </div>
       </header>
-      <p className="demo-note mt-3 text-center text-sm text-[#45665d]">
-        Simulation · No real payments or deliveries
-      </p>
-      <AccountPanel />
-    </main>
+      <main className="app">
+        <AccountPanel />
+      </main>
+    </div>
   );
 }
