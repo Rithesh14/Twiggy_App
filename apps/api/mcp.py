@@ -149,24 +149,24 @@ class McpEndpoint:
             raise Denied(403, "HOST_DENIED")
         if h.getlist("origin") not in ([], [self.origin]):
             raise Denied(403, "ORIGIN_DENIED")
-        if grant:
-            actor = await run_in_threadpool(self.store.resolve_session, grant.session)
-            if actor != grant.actor:
-                actor = None
-        else:
+        actor: UUID | None = None
+        if not grant:
             actor = (
                 await run_in_threadpool(self.store.resolve_bearer, auth[0])
                 if len(auth) == 1
                 else None
             )
-        if not actor:
-            request.state.denial = "AUTHENTICATION_REQUIRED"
-            await JSONResponse(
-                {"error": "AUTHENTICATION_REQUIRED"}, 401, headers={"WWW-Authenticate": "Bearer"}
-            )(scope, receive, send)
-            return
+            if not actor:
+                request.state.denial = "AUTHENTICATION_REQUIRED"
+                await JSONResponse(
+                    {"error": "AUTHENTICATION_REQUIRED"},
+                    401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )(scope, receive, send)
+                return
         if scope["query_string"] or scope.get("raw_path", b"/mcp") != b"/mcp":
             raise Denied(400, "INVALID_REQUEST")
+        data: Any = None
         if request.method == "POST":
             if (
                 len(h.getlist("content-type")) != 1
@@ -183,6 +183,30 @@ class McpEndpoint:
                 raise Denied(400, "INVALID_REQUEST") from None
         else:
             raw = b""
+        if grant:
+            # Skip redundant DB session round-trips on the two pure JSON-RPC handshake calls
+            # for an in-process single-use grant; tools/call always verifies the session live.
+            handshake = (
+                request.method == "POST"
+                and isinstance(data, dict)
+                and cast(Data, data).get("method") in {"initialize", "notifications/initialized"}
+            )
+            if handshake:
+                actor = grant.actor
+            else:
+                actor = await run_in_threadpool(self.store.resolve_session, grant.session)
+                if actor != grant.actor:
+                    actor = None
+            if not actor:
+                request.state.denial = "AUTHENTICATION_REQUIRED"
+                await JSONResponse(
+                    {"error": "AUTHENTICATION_REQUIRED"},
+                    401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )(scope, receive, send)
+                return
+        if actor is None:
+            raise Denied(401, "AUTHENTICATION_REQUIRED")
         sent = False
 
         async def replay() -> Message:

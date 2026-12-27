@@ -25,8 +25,17 @@ def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def bind_actor(conn: Connection, user_id: UUID) -> None:
-    conn.execute(text("select set_config('twiggy.actor_id',:id,true)"), {"id": str(user_id)})
+def bind_actor(conn: Connection, user_id: UUID, turn_id: UUID | None = None) -> None:
+    if turn_id is not None:
+        conn.execute(
+            text(
+                "select set_config('twiggy.actor_id',:id,true),"
+                " set_config('twiggy.turn_id',:turn,true)"
+            ),
+            {"id": str(user_id), "turn": str(turn_id)},
+        )
+    else:
+        conn.execute(text("select set_config('twiggy.actor_id',:id,true)"), {"id": str(user_id)})
 
 
 def lock_memberships(conn: Connection, actor: UUID) -> None:

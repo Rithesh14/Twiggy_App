@@ -38,19 +38,24 @@ class Commerce:
     ) -> Data:
         q = validate(name, raw, mcp=mcp)
         with self.engine.begin() as db:
-            if grant:
-                db.execute(
-                    text("select set_config('twiggy.turn_id',:id,true)"), {"id": str(grant.turn)}
-                )
+            turn_id = grant.turn if grant else None
             result: Data | Denial
             if name in {"track_order", "cancel_order"}:
+                if turn_id:
+                    db.execute(
+                        text("select set_config('twiggy.turn_id',:id,true)"), {"id": str(turn_id)}
+                    )
                 result = lookup(db, actor, q["order_id"], name == "cancel_order")
             else:
                 if name == "add_to_cart" and q.get("request_id"):
+                    if turn_id:
+                        bind_actor(db, actor, turn_id)
+                        turn_id = None
                     lock_request(db, actor, q["request_id"])
                 key = q.get("cart_id")
                 if name == "place_order":
-                    bind_actor(db, actor)
+                    bind_actor(db, actor, turn_id)
+                    turn_id = None
                     key = db.scalar(
                         select(quotes.c.snapshot["cart"]["cart_id"].astext).where(
                             quotes.c.user_id == actor
@@ -58,6 +63,11 @@ class Commerce:
                     )
                 group = groups.access(db, actor, UUID(key)) if key else None
                 if group:
+                    if turn_id:
+                        db.execute(
+                            text("select set_config('twiggy.turn_id',:id,true)"),
+                            {"id": str(turn_id)},
+                        )
                     if group["closed"] or (
                         name in {"preview_order", "place_order"} and group["user_id"] != actor
                     ):
@@ -68,7 +78,7 @@ class Commerce:
                         raise Denial("CART_CHANGED")
                     s = groups.snapshot(db, actor, group, self.minute)
                 else:
-                    s = load(db, actor, name, q)
+                    s = load(db, actor, name, q, turn_id=turn_id)
                 s.minute = self.minute()
                 if name in {"search_restaurants", "get_menu"}:
                     if q.get("prefer_usual"):

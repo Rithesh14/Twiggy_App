@@ -1,9 +1,10 @@
 """A locked snapshot and its writes share one actor-scoped PostgreSQL transaction."""
 
 import json
+import statistics
 from collections.abc import Callable
 from dataclasses import asdict
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from sqlalchemy import Connection, delete, insert, select, text, update
 from ..commerce.cart import Snapshot, propose
 from ..commerce.policy import Restrictions, open_at
 from ..commerce.wire import Data, Denial
-from .identity import bind_actor, delivery_profile, digest
+from .identity import bind_actor, delivery_profile, digest, estimated_point
 from .schema import cart_lines, cart_receipts, carts, dishes, profiles, restaurants
 
 type Clock = Callable[[], int]
@@ -27,8 +28,10 @@ def lock_kitchen(db: Connection, restaurant: str) -> None:
     db.execute(text("select twiggy.lock_kitchen(:id)"), {"id": restaurant})
 
 
-def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
-    bind_actor(db, actor)
+def load(
+    db: Connection, actor: UUID, name: str, q: Data, *, turn_id: UUID | None = None
+) -> Snapshot:
+    bind_actor(db, actor, turn_id)
     cart = dict(
         db.execute(select(carts).where(carts.c.user_id == actor).with_for_update()).mappings().one()
     )
@@ -76,7 +79,24 @@ def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
             items[row[dishes.c.id]] = {k.name: row[k] for k in dishes.c}
     if editing and items.get(q["dish_id"], {}).get("restaurant_id") != target:
         raise Denial("ITEM_UNAVAILABLE")
-    return Snapshot(cart, delivery_profile(db, dict(profile)), lines, items, vendors)
+    city_rows = [r for r in vendors.values() if r["city"] == profile["city"]]
+    if len(city_rows) == 20:
+        center = {
+            "latitude": float(
+                Decimal(str(statistics.median(r["latitude"] for r in city_rows))).quantize(
+                    Decimal("0.000001"), rounding=ROUND_HALF_UP
+                )
+            ),
+            "longitude": float(
+                Decimal(str(statistics.median(r["longitude"] for r in city_rows))).quantize(
+                    Decimal("0.000001"), rounding=ROUND_HALF_UP
+                )
+            ),
+        }
+        resolved_profile = estimated_point(dict(profile), center)
+    else:
+        resolved_profile = delivery_profile(db, dict(profile))
+    return Snapshot(cart, resolved_profile, lines, items, vendors)
 
 
 def save(

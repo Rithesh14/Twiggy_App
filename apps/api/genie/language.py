@@ -1,9 +1,11 @@
 """Parse explicit actions locally. An optional Google step can only narrow a search."""
 
+import asyncio
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, cast
+from weakref import WeakKeyDictionary
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -17,6 +19,26 @@ class Suggestion(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     intent: Literal["search", "clarify"]
     query: str = Field(max_length=100)
+
+
+_KEEPALIVE_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
+
+
+def _shared_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _KEEPALIVE_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=12,
+            trust_env=False,
+            limits=httpx.Limits(
+                max_keepalive_connections=8, max_connections=16, keepalive_expiry=60
+            ),
+        )
+        _KEEPALIVE_CLIENTS[loop] = client
+    return client
 
 
 class Google:
@@ -39,12 +61,18 @@ class Google:
             r = await client.post(url, headers=headers, json=payload)
             r.raise_for_status()
             return dict(r.json())
-        async with httpx.AsyncClient(
-            timeout=12, trust_env=False, transport=self.transport
-        ) as owned:
-            r = await owned.post(url, headers=headers, json=payload)
-            r.raise_for_status()
-            return dict(r.json())
+        if self.transport is not None:
+            async with httpx.AsyncClient(
+                timeout=12, trust_env=False, transport=self.transport
+            ) as owned:
+                r = await owned.post(url, headers=headers, json=payload)
+                r.raise_for_status()
+                return dict(r.json())
+        # Reuse a persistent HTTP keep-alive client per event loop to avoid TLS handshakes per call.
+        shared = _shared_client()
+        r = await shared.post(url, headers=headers, json=payload)
+        r.raise_for_status()
+        return dict(r.json())
 
     async def suggest(self, phrase: str) -> Suggestion:
         # Only a short user search phrase crosses this boundary. Never include chat,
@@ -100,7 +128,7 @@ class Google:
                 "generationConfig": {
                     "maxOutputTokens": 256,
                     "temperature": 0,
-                    "thinkingConfig": {"thinkingLevel": "low"},
+                    "thinkingConfig": {"thinkingLevel": "minimal"},
                 },
             }
         )

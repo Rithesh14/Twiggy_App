@@ -202,6 +202,7 @@ export function useVoice({
   const previewGenRef = useRef(0);
   const previewTextRef = useRef("");
   const previewCountRef = useRef(0);
+  const previewDoneCountRef = useRef(0);
 
   const stopPreviewLoop = useCallback(() => {
     previewGenRef.current++;
@@ -209,6 +210,7 @@ export function useVoice({
     previewTimerRef.current = undefined;
     previewTextRef.current = "";
     previewCountRef.current = 0;
+    previewDoneCountRef.current = 0;
   }, []);
 
   const schedulePreview = useCallback((expected: Listener, delayMs: number) => {
@@ -219,12 +221,12 @@ export function useVoice({
       const rec = recorderRef.current;
       const count = chunksRef.current.length;
       if (rec?.state !== "recording" || count <= previewCountRef.current) {
-        schedulePreview(expected, 900);
+        schedulePreview(expected, 750);
         return;
       }
       const blob = new Blob(chunksRef.current, { type: mimeRef.current });
       if (blob.size < 256 || blob.size > MAX_AUDIO_BYTES) {
-        schedulePreview(expected, 900);
+        schedulePreview(expected, 750);
         return;
       }
       previewCountRef.current = count;
@@ -234,13 +236,14 @@ export function useVoice({
         if (refined) {
           const formatted = formatTranscript(languageSnapshot, refined);
           previewTextRef.current = formatted;
+          previewDoneCountRef.current = count;
           finalRef.current = formatted;
           interimRef.current = "";
           setLiveFinal(formatted);
           setLiveInterim("");
           setSpeechTick((n) => n + 1);
         }
-        schedulePreview(expected, 1100);
+        schedulePreview(expected, 900);
       });
     }, delayMs);
   }, []);
@@ -291,7 +294,7 @@ export function useVoice({
             try {
               const mime = pickRecorderMime();
               const rec = mime
-                ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24000 })
+                ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 16000 })
                 : new MediaRecorder(stream);
               mimeRef.current = rec.mimeType || mime || "audio/webm";
               chunksRef.current = [];
@@ -302,7 +305,8 @@ export function useVoice({
               recorderRef.current = rec;
               previewTextRef.current = "";
               previewCountRef.current = 0;
-              schedulePreview(expected, 1600);
+              previewDoneCountRef.current = 0;
+              schedulePreview(expected, 1200);
             } catch {
               // Best-effort Gemini refinement; browser SpeechRecognition stays active.
             }
@@ -386,10 +390,13 @@ export function useVoice({
 
   const finishCapture = useCallback(
     (fallback: string, allowRefine: boolean) => {
+      const doneChunks = previewDoneCountRef.current;
+      const doneText = previewTextRef.current;
+      const currentChunks = chunksRef.current.length;
       stopPreviewLoop();
       const rec = recorderRef.current;
       recorderRef.current = null;
-      if (!rec || !allowRefine) {
+      if (!rec || !allowRefine || (doneChunks > 0 && currentChunks === doneChunks && doneText)) {
         chunksRef.current = [];
         if (rec && rec.state !== "inactive") {
           rec.ondataavailable = null;
@@ -403,7 +410,7 @@ export function useVoice({
         stopAudioMeter();
         resetLive();
         setListening(false);
-        commit(fallback);
+        commit(doneChunks > 0 && currentChunks === doneChunks && doneText ? doneText : fallback);
         return;
       }
 
