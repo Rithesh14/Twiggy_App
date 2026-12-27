@@ -4,12 +4,13 @@ import asyncio
 import json
 from collections.abc import Callable
 from time import perf_counter
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import httpx2
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..delegation import Delegations, Grant
 
@@ -27,6 +28,21 @@ PURPOSE = {
     "track_order": "Check order progress",
     "cancel_order": "Request cancellation",
 }
+
+
+class DeliveryDetails(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    is_open: bool
+    availability: str = Field(
+        pattern=r"^(?:Open · Closes at (?:[01]\d|2[0-3]):[0-5]\d(?: tomorrow)?|Closed(?: · Opens at (?:[01]\d|2[0-3]):[0-5]\d(?: tomorrow)?)?)$"
+    )
+    open_hours: str | None = Field(
+        default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$"
+    )
+    prep_minutes: int | None = Field(default=None, ge=0)
+    travel_minutes: int | None = Field(default=None, ge=0)
+    distance_km: float | None = Field(default=None, ge=0)
+    location_source: Literal["city_median", "address"] | None = None
 
 
 class Offline(Exception):
@@ -95,7 +111,16 @@ class Tools:
                             trace["count"] = sum(len(r["matches"]) for r in data["restaurants"])
                         if name == "get_menu":
                             trace["count"] = len(data["dishes"])
-                    return dict(data)
+                    result = dict(data)
+                    if extra := (reply.meta or {}).get("twiggy/delivery"):
+                        details = DeliveryDetails.model_validate(extra).model_dump(
+                            exclude_none=True
+                        )
+                        if name == "get_menu":
+                            result["delivery"] = details
+                        elif cart := result.get("cart"):
+                            result["cart"] = {**cart, "delivery": details}
+                    return result
         except Exception:
             raise Offline from None
         finally:

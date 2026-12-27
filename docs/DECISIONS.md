@@ -1,5 +1,31 @@
 # Engineering decisions
 
+## Phase 9, Batch 4 · 27 December 2026
+
+- Keep the displayed cart structurally identical to the commerce quote. Chat and group responses carry verified delivery facts beside the cart. Drop those facts on direct edits until the new snapshot arrives. The independent observer still compares the complete basket and saved quote for equality.
+- Resolve explicit delivery limits locally in either provider mode, including requests to add a named dish. A menu opened from an existing search retains applicable limits and uses its own fresh delivery facts. Ambiguous time windows require clarification.
+- A local release check must distinguish worker-driven events from transitions advanced by tracking requests. The stream check observes delivery before its first tracking call. It verifies the database schedule separately from client replay times.
+
+## Phase 9, Batch 3 · 27 December 2026
+
+- Answer recognized delivery questions locally in both chat modes. Use authenticated HTTP MCP for basket, menu and order facts. An ordinal after a delivery clarification identifies a result for inspection only. Never reuse that ordinal as consent to add or order.
+- Keep all eight public tool schemas unchanged. For authenticated one-use chat grants only, use MCP result metadata for a small allowlist of delivery facts from the same transaction. Exclude address and coordinates. Public tool results and ordinary REST baskets keep their existing shapes.
+- Only display a breakdown consistent with the total ETA. Use the effective basket preparation time for a multi-item offer. Display a straight-line distance and identify city estimates. Preserve the original order ETA separately from the accelerated lifecycle.
+
+## Phase 9, Batch 2 · 27 December 2026
+
+- Apply an additive Alembic revision after `user_names`. Only the restricted function owner needs permission to lock menu rows for shared reads. Preserve the six original SQL files and the public MCP schemas.
+- Recheck eligibility and expiry during each approval transaction. A closing kitchen invalidates the review. Removal, tracking and cancellation remain available subject to ownership and lifecycle rules.
+- Preserve the simulated 15, 45, 90 and 150 second offsets from placement. Show the original food estimate separately. Older receipts retain just the known total. A group receipt belongs to its host. No routing provider, model call or new service is needed.
+
+## Phase 9, Batch 1 · 27 December 2026
+
+- Use one browser location fix, with a ten-second acquisition timeout and a maximum reported uncertainty of 1,000 metres. This is an application usability threshold. It does not verify a street address. The saved profile, explicit reset and evaluated city fallback share the existing database representation. The profile input accepts `use_city_estimate: true` only without a point.
+- Keep full-precision Haversine distance, 18 km/h simulated travel, parallel preparation and the existing eight MCP schemas. Browser offer details use verified search fields. Missing optional display data is omitted. With a populated basket the selected dish's prep alone cannot establish the travel portion.
+- Interpret schedules as start-inclusive, end-exclusive in IST. Equal endpoints are ambiguous. Reject them on import and exclude them from availability. The lunch filter uses the same schedule parser at 12:30 without granting ordering access. Explicit source closures have no promised reopening. Only the server supplies the clock.
+
+## Previous decisions
+
 Reviewed 25 December 2026. Implemented choices below cover both the hosted Railway + Supabase deployment and earlier local phases.
 
 ## Hosted deployment and Step 4–6 updates (25 December 2026)

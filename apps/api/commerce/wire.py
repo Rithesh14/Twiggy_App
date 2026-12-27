@@ -47,6 +47,12 @@ class Denial(Exception):
         self.code = code
 
 
+class CityClosed(Denial):
+    def __init__(self, opening: str | None):
+        super().__init__("RESTAURANT_CLOSED")
+        self.opening = opening
+
+
 def query_fields(pairs: list[tuple[str, str]]) -> Data:
     q: Data = {}
     for name, v in pairs:

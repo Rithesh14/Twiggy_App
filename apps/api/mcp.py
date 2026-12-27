@@ -18,7 +18,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from .accounts import Limits, decode, read_body
 from .auth import Denied
-from .commerce.wire import INPUTS, INTEGERS, MONEY, TOOLS, Data, Denial, checked
+from .commerce.wire import INPUTS, INTEGERS, MONEY, TOOLS, CityClosed, Data, Denial, checked
 from .config import allowed_hosts, valid_host
 from .db.identity import IdentityStore
 from .delegation import Delegations, Grant
@@ -78,15 +78,30 @@ def server_for(actor: UUID, service: Commerce, grant: Grant | None = None) -> Se
             raise MCPError(types.INVALID_PARAMS, "Unknown tool")
         if grant and not grant.consume(name, params.arguments or {}):
             raise MCPError(types.INVALID_PARAMS, "Operation outside delegation")
+        metadata: Data = {}
         try:
             data = await run_in_threadpool(
-                service.run, actor, name, params.arguments or {}, mcp=True, grant=grant
+                service.run,
+                actor,
+                name,
+                params.arguments or {},
+                mcp=True,
+                grant=grant,
+                metadata=metadata,
             )
         except Denial as e:
-            data = checked(name, failure(e.code))
+            data = failure(e.code)
+            if isinstance(e, CityClosed):
+                data["message"] = "No kitchens are open in your city right now."
+                if e.opening:
+                    data["message"] += f" The next scheduled opening is at {e.opening} IST."
+            checked(name, data)
         except Exception:
             data = checked(name, failure("SERVICE_UNAVAILABLE", name in READS))
         return types.CallToolResult(
+            _meta=metadata
+            if metadata and (data["ok"] or data.get("code") == "RECONFIRM_REQUIRED")
+            else None,
             is_error=not data["ok"],
             structured_content=data,
             content=[

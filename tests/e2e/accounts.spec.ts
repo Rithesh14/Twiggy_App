@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { checkLocation } from "./delivery.ts";
 
 test.skip(process.env.TWIGGY_ACCOUNT_E2E !== "1", "Run with the disposable integration stack.");
 const password = "Local12@";
@@ -106,6 +107,7 @@ test("creates an account, persists profile edits, handles bad credentials and is
   await expect(page.getByText("No budget limit").first()).toBeVisible();
   await page.getByRole("button", { name: "Edit profile" }).click();
   await expect(page.getByLabel("Default budget")).toHaveValue("");
+  await checkLocation(page);
 });
 
 test("a signed-in browser can add an eligible source item and cannot bypass its cap", async ({

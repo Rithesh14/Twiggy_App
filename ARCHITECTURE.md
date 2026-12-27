@@ -86,7 +86,17 @@ erDiagram
 
 A verified Supabase user ID becomes the UUID of a web user. A separate random UUID identifies an evaluation user. Profile and empty personal cart use owner UUID keys. Credentials carry scope, expiry and revocation status. A request binds a verified digest or actor using a transaction-local setting. Queries are parameterized. User, profile, cart and credential policies fail closed when the setting is absent. The runtime can read operational catalogue rows with separate ratings and source IDs. The migration owner alone handles raw descriptions and catalogue writes.
 
-Browser writes check the configured origin. HTTPS adds a Secure host-only cookie. Session restoration consults the database, and session replacement and predecessor revocation commit together. The Phase 1 profile form stores user-provided coordinates after numeric range checks. Geocoding and address verification are future concerns. The city median is calculated from seeded coordinates for evaluation accounts.
+Browser writes check the configured origin. HTTPS adds a Secure host-only cookie. Session restoration consults the database, and session replacement and predecessor revocation commit together. The profile form requests a one-time browser position only on demand. The user must confirm the destination and save. The server accepts a validated coordinate pair or an explicit city estimate. Evaluation accounts always use the city median. Addresses are not geocoded.
+
+### Delivery estimates and availability
+
+The commerce policy builds a delivery estimate from the effective profile point, the restaurant and the basket's preparation times. Only travel is rounded up. Search simulates the resulting basket, including existing slow items. The chat presenter can separate travel from preparation for an empty basket by subtracting dish prep from the exact quoted ETA. It never reconstructs travel from rounded display kilometres.
+
+The shared IST schedule parser handles both daytime and overnight hours. The importer rejects ambiguous schedules. A malformed or disabled kitchen fails closed at runtime. The web client shows the server clock and refreshes visible current-time sessions every minute and on tab return. A scheduled closure invalidates the cached result set without renumbering the customer's choices. Commerce still evaluates each new request independently. The server clock setting has no effect on quote expiry or lifecycle progression.
+
+For a delegated cart or menu operation the server derives delivery details from the same commerce snapshot and returns them in MCP result metadata under `twiggy/delivery`. The internal HTTP client validates the metadata before passing it to the controller. The browser response puts delivery details beside the cart. This preserves exact cart equality with the database quote on both approval stages. Direct basket edits drop the previous breakdown until the next authenticated snapshot. The chat adapter can show an effective prep time for a populated basket when it knows the same kitchen's travel minutes. The group adapter shares the calculation and exposes the breakdown only to the owner. External MCP callers receive the existing eight contracts.
+
+Delivery questions run through a deterministic read-only path in both chat modes. The controller checks the current basket, rechecks a displayed option via `get_menu` or tracks an existing order via `track_order`. Ambiguous option references need clarification. Stale results cannot silently change the meaning of an ordinal.
 
 ## Current MCP boundary
 
@@ -127,11 +137,15 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
+New orders store the original preparation, travel, distance, location source and total estimate in their private delivery snapshot. The session-only estimate route returns minutes for the verified owner. The eight MCP tools retain the original contract. Terminal tracking reports zero minutes on delivery or null on cancellation. The browser labels the accelerated simulation separately from the food estimate.
+
 Times are measured from placement. Before cancellation, tracking or worker advancement, PostgreSQL locks the order and applies all overdue transitions. A lost response is reconciled using the final request key. If the receipt is still absent, keep the outcome unresolved and refresh. A client must never infer permission to submit another approval from a missing response.
 
 The [checkout service](apps/api/commerce/checkout.py) uses the existing owner cart lock, maintenance lock and policy. The repository also locks the profile and selected catalogue rows for shared reads. A restricted SQL function provides the catalogue locks without granting the runtime permission to edit dishes. Placement then locks the actor’s quote and checks the database clock. The server never holds a lock while awaiting approval.
 
 The quote row stores the reviewed cart and label, extra constraints, stage, family, revision, expiry, a digest of the challenge and a fingerprint of reviewed facts. The fingerprint covers the profile, restaurant and selected dishes, quantities, line restrictions and recomputed cart. A successful new preview replaces the active row. Rechecking a changed revision, a blocked basket, a changed fingerprint or an expired quote discards that challenge. Foreign and invented IDs reveal no quote details.
+
+Personal additions and group snapshots acquire shared row locks on the kitchen and its dishes through the restricted `lock_kitchen` function in Alembic revision `checkout_locks`. Personal checkout retains `lock_checkout_items`. The server reads IST again after waiting for the quote. Both approval stages use a savepoint and recheck expiry and hours after provisional writes. If the check fails the outer transaction only invalidates the quote. These locks last for one operation. The customer never holds a database transaction open while deciding.
 
 At stage one above 200,000 paise the transaction records the spent digest, rotates the challenge and keeps the deadline. Final placement commits an order, immutable line copies, the first event, the next due timestamp, the keyed receipt when supplied, challenge consumption and a new empty cart revision together. PostgreSQL enforces unique quote families, unique cart revisions per cart, and owner-scoped request keys. Recovery reads the order by the digest of a final-stage key. The cancellation route accepts only an actual order ID.
 

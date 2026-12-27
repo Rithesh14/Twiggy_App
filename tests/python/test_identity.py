@@ -274,6 +274,19 @@ def test_city_estimate(client: TestClient):
     )
 
 
+def test_clear_delivery_point_without_changing_address(client: TestClient):
+    assert client.post("/api/auth/signup", json=account()).status_code == 200
+    profile = {**VALID, "address": "Unit 12"}
+    city = client.put("/api/profile", json=profile).json()
+    assert client.put("/api/profile", json=DELIVERY).json()["locationSource"] == "address"
+    reset = {"use_city_estimate": True}
+    assert client.put("/api/profile", json={**DELIVERY, **reset}).status_code == 400
+    assert client.get("/api/profile").json()["locationSource"] == "address"
+    result = client.put("/api/profile", json={**profile, **reset})
+    assert result.status_code == 200
+    assert result.json() == city == client.get("/api/profile").json()
+
+
 def test_optional_budget_and_eval_requirement(client: TestClient, owner: Engine):
     assert (
         client.post(

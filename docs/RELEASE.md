@@ -9,6 +9,8 @@ This is a local release candidate for simulated orders. Keep the [public gates](
 3. Compare the printed release hash with `Get-FileHash dist/twiggy-release.zip -Algorithm SHA256` in PowerShell. Record it alongside the build revision. Build from `dist` using `docker build -f deploy/Dockerfile -t twiggy-genie:local dist`. Only `twiggy-release.zip` is copied. The image installs frozen Python runtime dependencies, runs under UID 10001 and contains neither the private source data nor test tools.
 4. For a local rehearsal, use [the demo](../README.md#try-the-packaged-app). For a separate test project add `-p twiggy-phase8demo` after `docker compose` on every command. Only one demo may bind port 3010. Check `docker compose -f deploy/demo.yml ps -a`. The setup job exits successfully after migration, schema drift check and verified seed. The API shares a private loopback with Auth. PostgreSQL is reachable only on the Compose network. Persistent demo data is separate from the temporary integration database.
 
+The Phase 9 candidate requires Alembic revision `checkout_locks`. Apply migrations using the maintenance role and verify `alembic check` before switching the API. Preserve the database revision and do not downgrade during a code rollback. The local [verification report](PHASE_9_BATCH_4.md) distinguishes the tested package from the previously hosted release.
+
 ## Check service behavior
 
 | Path or symptom | Expected result and response |
@@ -31,6 +33,10 @@ uv run --frozen python -m scripts.release_smoke --exercise-orders --wait-deliver
 
 This creates a new Bengaluru evaluation identity, checks eight tools and an empty cart, validates the D0001 menu and ₹343 preview, places and recovers one simulated order, then cancels and reads it back. The delivery flag approves a second identical simulation and waits for all five events. The fixture expects the original catalogue at 19:00 IST. The client prints fixed milestones and UTC times. It never prints the bearer, challenge or receipt identifier. For an authorized external rehearsal supply the exact HTTPS origin with `--origin`. The origin must exclude paths, credentials and query strings. Never use this script to place real orders.
 
+### Worker-only stream check
+
+On a fresh disposable loopback demo at 127.0.0.1 port 3010 with the original catalogue, local mode, automatic signup and fixed 19:00 IST, run `uv run --frozen python -m scripts.verify_delivery_stream`. It creates a synthetic account and a simulated order. It reads the committed event stream, disconnects after ACCEPTED and resumes with the last event ID after 35 seconds. Tracking starts only after the worker delivers. It checks scheduled event offsets and the original receipt estimate. Allow around three minutes.
+
 ### Browser, stream and recovery rehearsal
 
 Use an isolated local demo with Google disabled and temporary test identities. With the private catalogue available, set `TWIGGY_ACCOUNT_E2E=1`, `TWIGGY_RELEASE_E2E=1` and `CATALOGUE_DIR` in the test shell before `pnpm test:e2e`. This uses the server at 127.0.0.1:3010 directly. Unset the release switch to return to Vite. The tests create accounts and simulated orders. They never require a microphone.
@@ -41,7 +47,7 @@ Run the following from the checkout against the separate, disposable integration
 uv run --frozen python -m pytest --integration -q -s -W error tests/python/phase8_rehearsal.py
 ```
 
-The current build creates a basket. The previous API must read the same basket, submit the reviewed order and cancel it. The current build must then recover that same receipt with an empty cart. This checks code rollback across the unchanged schema. It does not restore a database backup.
+The current build creates a basket. The previous API must read the same basket, submit the reviewed order and cancel it. The current build must then recover that same receipt with an empty cart. This checks API rollback while keeping the test database at the current schema revision. It does not restore a database backup or test rollback of a hosted deployment.
 
 ## Before external use
 

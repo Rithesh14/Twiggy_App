@@ -1,4 +1,5 @@
-import { type Cart, human, money } from "./chat.ts";
+import { DeliveryDetails } from "./DeliveryDetails.tsx";
+import { basketEta, type Cart, type Chat, human, money } from "./chat.ts";
 
 const BLOCKER_LABELS: Record<string, string> = {
   CITY_CONFLICT: "Item is from a different city than your profile",
@@ -12,6 +13,7 @@ const BLOCKER_LABELS: Record<string, string> = {
 
 export function Basket({
   cart,
+  delivery,
   send,
   editCart,
   cartBusy,
@@ -20,6 +22,7 @@ export function Basket({
   hasCard,
 }: {
   cart: Cart;
+  delivery: Chat["delivery"];
   send: (message: string) => void;
   editCart: (dishId: string, operation: "set" | "remove", quantity?: number) => void;
   cartBusy: boolean;
@@ -41,7 +44,7 @@ export function Basket({
       <div className="basket-scroll">
         {hasBlockers && (
           <div className="conflict-card" role="alert">
-            <strong>Conflicts with your profile</strong>
+            <strong>Basket needs attention</strong>
             <p>Searches stay locked to this item’s kitchen until you remove it.</p>
             <ul>
               {cart.blockers.map((reason) => (
@@ -155,15 +158,10 @@ export function Basket({
       </div>
       <div className="basket-footer">
         <div className="spread">
-          <span>Estimated time</span>
-          <span className={cityConflict ? "warn num" : "num"}>
-            {cart.eta_minutes === null
-              ? "—"
-              : cityConflict
-                ? `${cart.eta_minutes} min · different city`
-                : `${cart.eta_minutes} min`}
-          </span>
+          <span>Estimated delivery</span>
+          <span className={cityConflict ? "warn num" : "num"}>{basketEta(cart) ?? "—"}</span>
         </div>
+        <DeliveryDetails cart={cart} details={delivery} compact />
         <div className="spread total">
           <strong>Total</strong>
           <strong className="num" data-testid="cart-total">

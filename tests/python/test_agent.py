@@ -10,7 +10,7 @@ import pytest
 
 from apps.api.genie.agent import TOOL_DECLARATIONS, run_agent
 from apps.api.genie.client import Data, Tools
-from apps.api.genie.controller import Controller, Turn
+from apps.api.genie.controller import MENU_FORMAT, Controller, Turn
 from apps.api.genie.language import Google
 
 
@@ -736,6 +736,17 @@ def test_local_fallback_explains_conflicting_basket_and_who_are_you():
     assert "diet conflict" in reply.lower()
     assert "remove it" in reply.lower()
 
+    basket = asyncio.run(
+        Controller(
+            _tools(blocked_cart),
+            state,
+            Turn(turn_id=uuid4(), revision=2, cart_version=2, text="show my basket"),
+            AsyncMock(),
+            None,
+        ).run()
+    )
+    assert "different city" in basket and "minutes" not in basket
+
     who_tools = _tools(_cart())
     who_reply = asyncio.run(
         Controller(
@@ -1410,3 +1421,131 @@ def test_prefer_usual_uses_external_order_statuses_from_event_feed():
     reply, used_llm = asyncio.run(run_agent(ctrl, provider))
     assert used_llm is True
     assert "still being delivered" in reply.lower()
+
+
+def test_delivery_question_bypasses_provider_and_uses_mcp_basket():
+    def fail(_: httpx.Request) -> httpx.Response:
+        pytest.fail("Delivery facts must not require provider inference")
+
+    provider = Google("fixture", "fixture", httpx.MockTransport(fail))
+    tools = _tools(
+        _cart(
+            items=[{"dish_id": "D9501", "line_total": 123, "name": "Cumin", "quantity": 1}],
+            can_preview=True,
+        )
+    )
+    ctrl = Controller(
+        tools,
+        {"version": 1},
+        Turn(turn_id=uuid4(), revision=1, cart_version=1, text="What is my ETA?"),
+        AsyncMock(),
+        provider,
+    )
+    reply, used = asyncio.run(run_agent(ctrl, provider))
+    assert not used and "25 min" in reply and "travel" not in reply
+    assert [c.args[0] for c in tools.call.await_args_list] == ["view_cart"]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Guaranteed delivery in 9 minutes.",
+        "Your kitchen is open until 22:00.",
+        "It's 3 km from your home.",
+        "Your order has been delivered.",
+        "Your food arrives at 8 pm.",
+    ],
+)
+def test_provider_cannot_invent_delivery_facts(claim: str):
+    provider = Google("fixture", "fixture", httpx.MockTransport(lambda _: _text_resp(claim)))
+    tools = _tools(_cart())
+    ctrl = Controller(
+        tools,
+        {"version": 1},
+        Turn(turn_id=uuid4(), revision=1, cart_version=1, text="What's good?"),
+        AsyncMock(),
+        provider,
+    )
+    reply, _ = asyncio.run(run_agent(ctrl, provider))
+    assert claim != reply and "?" in reply and not any(char.isdigit() for char in reply)
+
+
+@pytest.mark.parametrize(
+    ("message", "limit"),
+    [
+        ("Add egg biryani large within 20 minutes", 20),
+        ("Order something under 15 minutes", 14),
+        ("Add the first one within 20 minutes", None),
+        ("Order food in 20-30 minutes", None),
+    ],
+)
+def test_provider_cannot_drop_delivery_limit(message: str, limit: int | None):
+    provider = Google("fixture", "fixture", httpx.MockTransport(lambda _: _text_resp("OK")))
+    tools = _tools(_cart(), [_search_payload([])])
+    ctrl = Controller(
+        tools,
+        {"version": 1},
+        Turn(turn_id=uuid4(), revision=1, cart_version=1, text=message),
+        AsyncMock(),
+        provider,
+    )
+    reply, used = asyncio.run(run_agent(ctrl, provider))
+    assert not used and "?" in reply
+    calls = tools.call.await_args_list
+    if limit is None:
+        assert [c.args[0] for c in calls] == ["view_cart"]
+    else:
+        assert [c.args[0] for c in calls] == ["view_cart", "search_restaurants"]
+        assert calls[1].args[1]["max_eta_minutes"] == limit
+
+
+def test_menu_refresh_uses_fresh_delivery_details_and_retains_deadline():
+    steps = iter(
+        [
+            _call_resp([("get_menu", {"restaurant_id": "R001"})]),
+            _text_resp("Which dish would you like?"),
+        ]
+    )
+    provider = Google("fixture", "fixture", httpx.MockTransport(lambda _: next(steps)))
+    fresh = {
+        "ok": True,
+        "is_open": True,
+        "restaurant_id": "R001",
+        "delivery": {"open_hours": "17:00-02:00", "distance_km": 1.1},
+        "dishes": [
+            dict(
+                dish_id="D0011",
+                name="Rice",
+                price=125,
+                spice_level=2,
+                eta_minutes=24,
+                prep_minutes=20,
+                veg_type="veg",
+                rating=4,
+                allergens=[],
+            )
+        ],
+    }
+    state: Data = {
+        "version": 1,
+        "menu_format": MENU_FORMAT,
+        "filters": {"max_eta_minutes": 25, "max_total": 200},
+        "pool": [
+            dict(restaurant_id="R001", restaurant="Cafe", open_hours="08:00-21:00", distance_km=4.9)
+        ],
+    }
+    tools = _tools(_cart(), [fresh])
+    ctrl = Controller(
+        tools,
+        state,
+        Turn(turn_id=uuid4(), revision=1, cart_version=1, text="Show its menu"),
+        AsyncMock(),
+        provider,
+    )
+    asyncio.run(run_agent(ctrl, provider))
+    menu = tools.call.await_args_list[1]
+    assert menu.args[0] == "get_menu"
+    assert menu.args[1].get("max_eta_minutes") == 25 and menu.args[1].get("max_total") == 200
+    assert state["filters"]["max_eta_minutes"] == 25
+    option = state["options"][0]
+    assert option["open_hours"] == "17:00-02:00" and option["distance_km"] == 1.1

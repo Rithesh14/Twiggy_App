@@ -50,7 +50,7 @@ def register_web(app: FastAPI) -> None:
             media_type="text/html",
             headers={
                 "Content-Security-Policy": CSP,
-                "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
+                "Permissions-Policy": "microphone=(self), camera=(), geolocation=(self)",
             },
         )
 

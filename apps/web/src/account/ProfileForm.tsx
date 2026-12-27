@@ -1,5 +1,6 @@
 import { allergens, cities, diets, type Profile } from "@twiggy/contracts";
-import type { SubmitEvent } from "react";
+import { type SubmitEvent, useState } from "react";
+import { useDeliveryLocation } from "./DeliveryLocation.tsx";
 
 const dietLabels = {
   veg: "Vegetarian",
@@ -17,11 +18,18 @@ export function ProfileForm({
   onSave: (value: unknown) => void;
   busy: boolean;
 }) {
+  const [address, setAddress] = useState(profile?.address ?? "");
+  const [city, setCity] = useState<string>(profile?.city ?? "");
+  const location = useDeliveryLocation(profile?.locationSource === "address");
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (location.waiting) return;
     const data = new FormData(event.currentTarget);
     const rawBudget = String(data.get("budget") ?? "").trim();
     onSave({
+      ...(data.get("address") === address && data.get("city") === city
+        ? location.fields
+        : { use_city_estimate: true }),
       address: data.get("address"),
       city: data.get("city"),
       diet: data.get("diet"),
@@ -41,13 +49,25 @@ export function ProfileForm({
             maxLength={400}
             required
             autoComplete="street-address"
-            defaultValue={profile?.address ?? ""}
+            value={address}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              location.reset();
+            }}
           />
         </label>
         <div className="profile-row">
           <label>
             City
-            <select name="city" required defaultValue={profile?.city ?? ""}>
+            <select
+              name="city"
+              required
+              value={city}
+              onChange={(e) => {
+                setCity(e.target.value);
+                location.reset();
+              }}
+            >
               <option value="" disabled>
                 Select a city
               </option>
@@ -70,10 +90,19 @@ export function ProfileForm({
             </select>
           </label>
         </div>
-        <small className="field-hint">
-          Delivery time is estimated from your city. Changing your profile resets the chat and
-          clears your basket.
-        </small>
+        {city && address.trim() ? (
+          location.control
+        ) : (
+          <small className="field-hint">
+            Enter your address and city to choose how delivery time is estimated.
+          </small>
+        )}
+        {profile && (
+          <small className="field-hint">
+            Changing city, diet, allergens or budget clears your basket. Changing location
+            recalculates delivery and resets chat.
+          </small>
+        )}
         <label>
           Default budget (₹, optional)
           <input
@@ -101,7 +130,7 @@ export function ProfileForm({
             </label>
           ))}
         </fieldset>
-        <button className="account-primary" type="submit">
+        <button className="account-primary" type="submit" disabled={location.waiting}>
           Save profile
         </button>
       </fieldset>

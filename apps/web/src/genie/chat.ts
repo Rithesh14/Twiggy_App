@@ -8,6 +8,12 @@ import {
 } from "@twiggy/contracts";
 export type { Chat, Trace, Order, Cart, Item } from "@twiggy/contracts";
 
+export function basketEta(cart: Cart): string | null {
+  if (cart.blockers.includes("CITY_CONFLICT")) return "Different city";
+  if (cart.blockers.includes("RESTAURANT_CLOSED")) return "Kitchen closed";
+  return cart.eta_minutes === null ? null : `${cart.eta_minutes} min`;
+}
+
 export type ShellKind = "powershell" | "bash";
 
 export function buildClaudeCommand(

@@ -9,7 +9,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..contracts import DIETS, Evaluation
-from .conversation import discovery, food_words
+from .conversation import discovery, food_words, has_duration, normalize_durations
 from .hinglish import translate
 
 
@@ -263,7 +263,10 @@ async def _parse(value: str, google: Google | None) -> Intent:
     value = re.sub(
         r"^actually,? (?=i(?: am|'m) (?:veg(?:etarian)?|jain|eggetarian|non[- ]?veg)\b)", "", value
     )
-    value = discovery(value)
+    value = discovery(normalize_durations(value))
+    if re.search(r"\b\d+\s*(?:s|sec(?:ond)?s?)\b", value):
+        return Intent("clarify", "deadline")
+    value = re.sub(r"\bminutes or less$", "minutes", value)
     translated = translate(value)
     if translated is None:
         return Intent("clarify")
@@ -306,6 +309,8 @@ async def _parse(value: str, google: Google | None) -> Intent:
     ):
         prefs = (await search(m[1], None)).filters if m[1] else {}
         return Intent("clarify", "budget", filters=prefs)
+    if has_duration(value) and re.search(r"\bor\b", value):
+        return Intent("clarify", "deadline")
     # No labels, model output or mixed text can become an approval.
     if (
         re.search(
@@ -358,6 +363,15 @@ async def _parse(value: str, google: Google | None) -> Intent:
             return Intent("clarify")
         candidate.target = "cheapest"
         return candidate
+    if re.fullmatch(
+        r"(?:which (?:one|dish|option) (?:will arrive|arrives|can arrive|is|gets here)|who can deliver) (?:the )?(?:fastest|quickest|soonest)",
+        value,
+    ):
+        return Intent("sort", "fastest")
+    if re.fullmatch(
+        r"(?:show (?:me )?)?(?:the )?(?:fastest|quickest) delivery(?: options?)?", value
+    ):
+        return Intent("sort", "fastest")
     if value in {"more", "more options", "show more"}:
         return Intent("more")
     if re.search(
@@ -373,6 +387,13 @@ async def _parse(value: str, google: Google | None) -> Intent:
         return result
     if re.match(r"^i mean,? ", value):
         correction = await search(re.sub(r"^i mean,? ", "", value), None)
+        if (
+            correction.action == "search"
+            and set(correction.filters) == {"max_eta_minutes"}
+            and not correction.meal
+        ):
+            correction.action = "refine"
+            return correction
         if (
             correction.action == "search"
             and "max_total" in correction.filters
@@ -433,8 +454,12 @@ async def search(value: str, google: Google | None) -> Intent:
         re.search(r"\bi(?: am|'m) (?:veg(?:etarian)?|jain|eggetarian|non[- ]?veg)\b", value)
     )
     value = re.sub(r"\bi(?: am|'m) (?=(?:veg|non[- ]?veg|jain|eggetarian|allergic to))", "", value)
+    value = re.sub(r"\b(in|within) the next (?=\d+ minutes\b)", r"\1 ", value)
     value = re.sub(
-        r"\b(?:that )?(?:arrives?|delivered|ready) (?=(?:in|within|under) \d+ ?min)", "", value
+        r"\b(?:that )?(?:can |will )?(?:arrives?|(?:be )?delivered|ready) "
+        r"(?=(?:in|within|under|at most|less than) \d+ minutes\b)",
+        "",
+        value,
     )
     value = re.sub(r"\bwith no\b", "without", value)
     value = re.sub(
@@ -444,6 +469,8 @@ async def search(value: str, google: Google | None) -> Intent:
     )
     minimum_paise = None
     if band := _BAND.search(value):
+        if re.match(r"\s*minutes\b", value[band.end() :]):
+            return Intent("clarify", "deadline")
         low, high = Decimal(band[1]), Decimal(band[2])
         if (
             low > high
@@ -462,6 +489,34 @@ async def search(value: str, google: Google | None) -> Intent:
         q["max_total"] = float(high)
         value = " ".join((value[: band.start()] + " " + value[band.end() :]).split())
         value = re.sub(r"^kuch\b|\b(?:me|mein) hai kya\b|\bhai kya\b", " ", value).strip()
+    # Remove a deadline before the kitchen name consumes the remainder.
+    if re.search(r"\b\d{4,} minutes\b", value):
+        return Intent("clarify", "deadline")
+    windows = list(
+        re.finditer(
+            r"\b(?:in )?(?:(in|within|under|below|less than|at most|up to)\s+)?(\d{1,3})\s*min(?:ute)?s?\b",
+            value,
+        )
+    )
+    if windows:
+        m = windows[0]
+        limit = int(m[2]) - int(m[1] in {"under", "less than", "below"})
+        if len(windows) > 1 or limit < 1 or (m.start() and value[m.start() - 1] in ".,-"):
+            return Intent("clarify", "deadline")
+        q["max_eta_minutes"] = limit
+        value = (value[: m.start()] + " " + value[m.end() :]).strip()
+    if m := re.search(
+        r"(under|below|less than|within|up to|at most|max|budget(?: of)?)\s*(?:₹|rs\.?|inr)?\s*(\d{1,8}(?:\.\d\d?)?)(?![\d.])",
+        value,
+    ):
+        if minimum_paise is not None or Decimal(m[2]) > Decimal("21474836.47"):
+            return Intent("clarify", "range")
+        q["max_total"] = float(Decimal(m[2]))
+        if m[1] in {"below", "under", "less than"}:
+            q["strict_under"] = True
+        value = value[: m.start()] + " " + value[m.end() :]
+
+    value = " ".join(value.split())
     if m := re.search(r"\b(?:from|at restaurant)\s+(.+)$", value):
         q["restaurant_name"] = re.sub(
             r",\s*(?:whatever|anything) (?:they|you) recommend$", "", m[1]
@@ -476,22 +531,6 @@ async def search(value: str, google: Google | None) -> Intent:
             lambda x: x[1].removesuffix("e"),
             value,
         )
-    if m := re.search(
-        r"\b(?:in|within|under|less than|at most|up to)?\s*(\d{1,3})\s*min(?:ute)?s?\b", value
-    ):
-        q["max_eta_minutes"] = int(m[1]) - int(m[0].strip().startswith(("under", "less than")))
-        value = value[: m.start()] + " " + value[m.end() :]
-    if m := re.search(
-        r"(under|below|less than|within|up to|at most|max|budget(?: of)?)\s*(?:₹|rs\.?|inr)?\s*(\d{1,8}(?:\.\d\d?)?)(?![\d.])",
-        value,
-    ):
-        if minimum_paise is not None or Decimal(m[2]) > Decimal("21474836.47"):
-            return Intent("clarify", "range")
-        q["max_total"] = float(Decimal(m[2]))
-        if m[1] in {"below", "under", "less than"}:
-            q["strict_under"] = True
-        value = value[: m.start()] + " " + value[m.end() :]
-
     if "max_total" in q:
         value = re.sub(r"^(?:anything|something) to eat\b", "", value).strip()
         value = re.sub(r"\b(?:rs\.?|inr|rupees?)\s*$", "", value)

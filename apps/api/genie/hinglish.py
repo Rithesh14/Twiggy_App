@@ -117,7 +117,7 @@ def translate(value: str) -> str | None:
     if value in {"search reset karo", "filters hatao", "search filters hatao"}:
         return "reset search"
     value = re.sub(r"\b(?:dinner|lunch) ke liye\b", lambda m: m[0].split()[0], value)
-    value = re.sub(r"\bkya mil (?:sakta|sakti) hai\b", "", value).strip()
+    value = re.sub(r"\bkya (?:mil (?:sakta|sakti) hai|milega)\b", "", value).strip()
     value = re.sub(r"^aur ", "also ", value)
     if re.search(r"\b(?:kal|ya|lekin|par|haan|mat|shayad)\b", value):
         return None
@@ -173,7 +173,7 @@ def translate(value: str) -> str | None:
         return " ".join("without " + INGREDIENTS.get(word, word) for word in m.groups() if word)
 
     value = re.sub(r"\bbina (\w+)(?: aur (\w+))?(?: ke)?\b", pair, value)
-    value = re.sub(r"\b(\d{1,3}) min(?:ute)?s? mein\b", r"within \1 minutes", value)
+    value = re.sub(r"\b(\d{1,3}) min(?:ute)?s? (?:mein|me)\b", r"within \1 minutes", value)
 
     if re.search(r"\bkuch\b", value):
         value = re.sub(r"\bkuch\b", " ", value).strip()
@@ -221,6 +221,9 @@ def localize(reply: str) -> str:
     if reply in statuses:
         return statuses[reply]
     if reply.startswith("No kitchens are open"):
+        if opening := re.search(r"(\d\d:\d\d)( tomorrow)? IST\.", reply):
+            day = "kal " if opening[2] else ""
+            return f"Abhi aapke shehar mein sabhi kitchen band hain. Agla kitchen {day}{opening[1]} IST par khulega."
         return "Abhi aapke shehar mein sabhi kitchen band hain. Thodi der baad try karein."
     if m := re.fullmatch(r"I kept your earlier limit of under (₹[\d.]+)\. (.+)", reply):
         return f"Pehle ki limit rakhi hai, {m[1]} se kam. " + localize(m[2])
@@ -332,7 +335,7 @@ def localize(reply: str) -> str:
         )
     if m := re.match(r"No eligible basket total in (₹[0-9.]+–₹[0-9.]+)\.", reply):
         return f"{m[1]} mein koi option nahi mila. Doosra budget try karein?"
-    if m := re.search(r"(?:arrive|matching dish) within (\d+) minutes", reply):
+    if m := re.search(r"(?:arrive|estimates are|matching dish) within (\d+) minutes", reply):
         if "no matching" in reply:
             return f"{m[1]} minute mein koi matching dish nahi mili. Koi aur dish dekhein?"
         return f"Yeh options {m[1]} minute mein aa sakte hain. Kaunsa chahiye?"

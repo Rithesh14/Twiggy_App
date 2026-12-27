@@ -74,10 +74,44 @@ test("a signed-in shopper can browse, edit and approve a live cart across tabs",
   await input.fill("What can I get within 25 minutes?");
   await input.press("Enter");
   await expect(page.locator(".reply")).toContainText("25 minutes");
-  await expect(page.locator(".offer").first()).toContainText(/· (?:[0-9]|1[0-9]|2[0-5]) min/);
+  const offers = page.locator(".offer");
+  await expect(offers.first()).toBeVisible();
+  for (const offer of await offers.all()) {
+    await expect(offer.getByText(/^ETA (?:[0-9]|1[0-9]|2[0-5]) min$/)).toBeVisible();
+  }
+  await test.step("mobile delivery cards expose server time, prep and travel", async () => {
+    const previous = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(page.getByText("Demo time · 19:00 IST")).toBeVisible();
+    const offer = page.locator(".offer").first();
+    await expect(offer).toContainText(/Open · Closes at (23|02):00/);
+    await expect(offer).toContainText(/km/);
+    await expect(offer).toContainText(/min prep/);
+    await expect(offer).toContainText(/min travel/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      360,
+    );
+    if (previous) await page.setViewportSize(previous);
+  });
+  await input.fill("How long will the first one take?");
+  await input.press("Enter");
+  await expect(page.locator(".reply")).toContainText(/min prep.*min travel/);
+  await expect(page.locator(".trace")).toContainText("get_menu");
   await input.fill("Add the first one.");
   await input.press("Enter");
   await expect(page.getByRole("button", { name: "Yes, place order" })).toBeEnabled();
+  await expect(page.locator(".review")).toContainText(/min prep.*min travel/);
+  await expect(page.locator(".basket-footer:visible")).toContainText(/min prep.*min travel/);
+  await test.step("the mobile review explains timing without overflow", async () => {
+    const previous = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(page.locator(".review .delivery-details")).toContainText("straight line");
+    await expect(page.locator(".review .delivery-details")).toContainText("IST");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      360,
+    );
+    if (previous) await page.setViewportSize(previous);
+  });
   await input.fill("yes, but remove it");
   await input.press("Enter");
   await expect(page.locator(".reply")).toContainText("unchanged");
@@ -187,6 +221,8 @@ test("a signed-in shopper can browse, edit and approve a live cart across tabs",
   await page.getByRole("button", { name: /^Orders\b/ }).click();
   const ordersModal = page.getByRole("dialog", { name: "Recent orders" });
   await expect(ordersModal.getByRole("button", { name: "Cancel order" })).toBeVisible();
+  await expect(ordersModal.getByText(/Original ETA .* min .* prep .* travel/)).toBeVisible();
+  await expect(ordersModal.getByText(/2 min 30 sec/)).toBeVisible();
   await other.getByRole("button", { name: /^Orders\b/ }).click();
   const otherOrders = other.getByRole("dialog", { name: "Recent orders" });
   await expect(otherOrders.getByRole("button", { name: "Cancel order" })).toBeVisible({

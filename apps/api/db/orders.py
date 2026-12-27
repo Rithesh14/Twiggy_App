@@ -1,23 +1,25 @@
 """PostgreSQL quote, placement and lifecycle operations within the caller's transaction."""
 
 import re
+from dataclasses import asdict
 from secrets import token_urlsafe
+from typing import cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, delete, func, select, text, update
+from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ..commerce.cart import Snapshot
 from ..commerce.checkout import Review, evaluate, instant
-from ..commerce.policy import inr
+from ..commerce.policy import estimate_delivery, inr, open_at
 from ..commerce.wire import Data, Denial, validate
-from .commerce import fingerprint, save
+from .commerce import Clock, fingerprint, require_open, save
 from .identity import bind_actor, digest
 from .schema import order_events, order_items, orders, placement_attempts, quotes, shared
 
 
 def preview(
-    db: Connection, actor: UUID, s: Snapshot, q: Data, delegated: str | None = None
+    db: Connection, actor: UUID, s: Snapshot, q: Data, clock: Clock, delegated: str | None = None
 ) -> Data:
     if q.get("expected_version", s.cart["revision"]) != s.cart["revision"]:
         raise Denial("CART_CHANGED")
@@ -39,7 +41,37 @@ def preview(
         .on_conflict_do_update(index_elements=[quotes.c.user_id], set_=fields)
         .returning(quotes.c.expires_at)
     ).scalar_one()
+    if db.scalar(select(func.clock_timestamp() >= expiry)):
+        raise Denial("CONFIRMATION_EXPIRED")
+    require_open(s, review.cart["restaurant_id"], clock)
     return {"ok": True, **review.display(token, expiry, review.total > 200000)}
+
+
+def receipt_estimate(engine: Engine, actor: UUID, order_id: UUID) -> dict[str, int]:
+    """Only expose the original timing, including on terminal orders."""
+    with engine.begin() as db:
+        bind_actor(db, actor)
+        row = db.execute(
+            select(orders.c.eta_minutes, orders.c.constraints["delivery"]).where(
+                orders.c.user_id == actor, orders.c.id == order_id
+            )
+        ).one_or_none()
+    if row is None:
+        raise Denial("NOT_FOUND")
+    eta, detail = row
+    result = {"eta_minutes": int(eta)}
+    # Legacy receipts have no component snapshot. Never reconstruct one from today's menu.
+    if isinstance(detail, dict):
+        detail = cast(Data, detail)
+        prep, travel = detail.get("prep_minutes"), detail.get("travel_minutes")
+        if (
+            type(prep) is int
+            and type(travel) is int
+            and min(prep, travel) >= 0
+            and prep + travel == eta
+        ):
+            result.update(prep_minutes=prep, travel_minutes=travel)
+    return result
 
 
 def summary(row: Data) -> Data:
@@ -62,6 +94,11 @@ def summary(row: Data) -> Data:
 def commit_order(db: Connection, actor: UUID, family: UUID, s: Snapshot, review: Review) -> Data:
     c = review.cart
     p = s.profile
+    estimate = estimate_delivery(
+        s.restaurants[c["restaurant_id"]],
+        p,
+        (s.item(line["dish_id"])["prep_minutes"] for line in s.lines),
+    )
     now = func.statement_timestamp()
     row = (
         db.execute(
@@ -85,6 +122,7 @@ def commit_order(db: Connection, actor: UUID, family: UUID, s: Snapshot, review:
                 constraints={
                     "effective": c["effective_constraints"],
                     "preview": review.constraints,
+                    "delivery": {**asdict(estimate), "eta_minutes": estimate.eta_minutes},
                 },
                 status="PLACED",
                 placed_at=now,
@@ -119,7 +157,7 @@ def commit_order(db: Connection, actor: UUID, family: UUID, s: Snapshot, review:
 
 
 def place(
-    db: Connection, actor: UUID, s: Snapshot, q: Data, delegated: str | None = None
+    db: Connection, actor: UUID, s: Snapshot, q: Data, clock: Clock, delegated: str | None = None
 ) -> Data | Denial:
     owned = quotes.c.user_id == actor
     spent = digest(("genie:" if delegated else "") + q["confirmation_id"])
@@ -138,6 +176,7 @@ def place(
 
     if db.scalar(select(func.clock_timestamp() >= quotes.c.expires_at).where(owned)):
         return invalidate("CONFIRMATION_EXPIRED")
+    s.minute = clock()
     if active["revision"] != s.cart["revision"]:
         return invalidate("QUOTE_STALE")
     try:
@@ -154,10 +193,33 @@ def place(
         )
     ):
         raise Denial("REQUEST_ID_CONFLICT")
+    expiry = active["expires_at"]
+    restaurant = s.restaurants[reviewed.cart["restaurant_id"]]
+
+    def timing_error() -> str | None:
+        if db.scalar(select(func.clock_timestamp() >= expiry)):
+            return "CONFIRMATION_EXPIRED"
+        if not open_at(restaurant, clock()):
+            return "QUOTE_STALE"
+        return None
+
+    rotate = active["stage"] == 1 and reviewed.total > 200000
+    if not rotate:
+        # Take publish_change's per-owner lock before starting the simulator clock.
+        db.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:uid,5))"), {"uid": str(actor)}
+        )
+        if reason := timing_error():
+            return invalidate(reason)
+
+    # Either approval can wait again, e.g. while writing the placement receipt.
+    # Roll back all provisional writes but commit disposal of an invalid quote.
+    pending = db.begin_nested()
     oid = None
-    if active["stage"] == 1 and reviewed.total > 200000:
+    if rotate:
         fresh = delegated or token_urlsafe(32)
         if fresh == q["confirmation_id"]:
+            pending.rollback()
             return invalidate("CONFIRMATION_INVALID")
         db.execute(
             update(quotes)
@@ -196,6 +258,10 @@ def place(
             user_id=actor, digest=spent, request_key=key, order_id=oid
         )
     )
+    if reason := timing_error():
+        pending.rollback()
+        return invalidate(reason)
+    pending.commit()
     return result
 
 

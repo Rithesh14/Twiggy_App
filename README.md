@@ -2,12 +2,19 @@
 
 Twiggy Genie is a food ordering simulation with a Python/FastAPI commerce backend, a remote Streamable HTTP MCP server (`/mcp` with eight typed tools), and **Genie**, a React web agent that communicates with commerce solely through authenticated HTTP MCP. No real payments or deliveries occur.
 
-## Live hosted deployment
+## Audited release candidate (awaiting Supabase migration)
+
+[Phase 9 verification](docs/PHASE_9_BATCH_4.md) covers delivery estimates, kitchen hours, checkout concurrency and simulator recovery, plus our post-audit SSE payload guard in `apps/web/src/genie/Genie.tsx`. **Existing installations (including hosted Supabase) must apply Alembic head `checkout_locks` (`migrations/versions/0006_checkout_locks.py`) before deploying this build**, because `/readyz` checks `twiggy.lock_kitchen(text)` execute privilege. Local demo setup runs migrations automatically. See the [release runbook](docs/RELEASE.md) before updating an existing installation.
+
+- **Candidate release hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` · `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` · `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
+- **Candidate assets:** `index-DTbDo6TJ.js` · `index-PIHO_HkC.css`.
+
+## Current hosted deployment (previous release `d8bbc8b`)
 
 - **Web app:** https://rithesh-twiggy-genie-app.up.railway.app/
 - **MCP endpoint (Streamable HTTP + Bearer auth):** `https://rithesh-twiggy-genie-app.up.railway.app/mcp`
 - **Hosting:** Single container on **Railway (EU West / Amsterdam)** + **Supabase PostgreSQL & Auth (`eu-west-1`)** using the restricted `twiggy_app` (`twiggy_runtime`) role with row-level security.
-- **Simulation clock:** `TWIGGY_CLOCK_IST=19:00` is pinned so kitchens stay open 24/7 for evaluation (the source dataset has 0 open kitchens between `02:00` and `10:00 IST`).
+- **Simulation clock** — The Docker demo defaults to `TWIGGY_CLOCK_IST=19:00` for repeatable evaluation. Source closures still apply. With current IST, no kitchens are scheduled between 02:00 and 10:00.
 - **Free-tier auth note:** Supabase `Confirm email` is turned **OFF** on the hosted free tier (Supabase Free requires custom SMTP to edit email templates for `{{ .Token }}` OTP codes). The `Confirm email` OTP UI remains intact in `apps/web/src/account/AccountPanel.tsx` for custom SMTP / Pro environments.
 - **Release hashes:** `dist/twiggy-release.zip` SHA-256 `273dfe07ee43b78c0bb5abaac37bc4aefc094e2218644f11c92f81e214c1e3d7` · `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
 - **Cold-start note:** Railway's free tier may sleep after idle inactivity, causing a brief wake-up delay on the first request.
@@ -24,7 +31,7 @@ Pass the returned `token` as `Authorization: Bearer <token>` to `https://rithesh
 
 ## Try the packaged app (local)
 
-The [Phase 8 release candidate](docs/PHASE_8_REPORT.md) runs on a single origin. The quickest path on this Windows workstation uses Docker Desktop, the existing `dist/twiggy-release.zip` and the original catalogue. Run from the project root. For a new checkout, [build first](#build-and-rollback) and set `CATALOGUE_DIR` to the absolute folder containing the original restaurant and dish files.
+The [local delivery candidate](docs/PHASE_9_BATCH_4.md) runs on a single origin. The quickest path on this Windows workstation uses Docker Desktop, the existing `dist/twiggy-release.zip` and the original catalogue. Run from the project root. For a new checkout, [build first](#build-and-rollback) and set `CATALOGUE_DIR` to the absolute folder containing the original restaurant and dish files.
 
 ```powershell
 docker compose -f deploy/demo.yml up --build -d --wait
@@ -89,7 +96,7 @@ pnpm db:migrate
 pnpm db:seed
 ```
 
-The migration command runs Alembic upgrade and checks for schema drift. On first use the baseline verifies the six SQL sources, then adopts a complete Drizzle history or initializes a fresh database. A fresh Alembic installation has no Drizzle journal. Never run Drizzle migrations on it. Revisions progress from `phase4` (`0001`) → `genie` (`0002`, three owner-scoped tables and committed change events) → `extras` (`0003`, opt-in memory and group baskets) → `optional_budget` (`0004`) → `user_names` (`0005`). Run `pnpm db:migrate` before using a previous development database. The API never migrates on startup. Review [maintenance and recovery](docs/PHASE_4_5_ABC_REPORT.md) before modifying an existing database.
+The migration command runs Alembic upgrade and checks for schema drift. On first use the baseline verifies the six SQL sources, then adopts a complete Drizzle history or initializes a fresh database. A fresh Alembic installation has no Drizzle journal. Never run Drizzle migrations on it. Revisions progress from `phase4` (`0001`) → `genie` (`0002`, three owner-scoped tables and committed change events) → `extras` (`0003`, opt-in memory and group baskets) → `optional_budget` (`0004`) → `user_names` (`0005`) → `checkout_locks` (`0006`, a restricted kitchen locking function). Run `pnpm db:migrate` before using a previous development database. The API never migrates on startup. Review [maintenance and recovery](docs/PHASE_4_5_ABC_REPORT.md) before modifying an existing database.
 
 The Python seed checks all four source digests, reconciles CSV and JSON and imports 120 restaurants and 3,000 dishes in one transaction. In the extracted bundle the equivalent commands are `uv run --frozen --no-dev alembic upgrade head`, `uv run --frozen --no-dev alembic check` and `uv run --frozen --no-dev python -m apps.api.seed`.
 
@@ -155,7 +162,15 @@ Read the [discovery snapshot](docs/mcp-tools.json) for all eight input and outpu
 
 ## Commerce API
 
-Sign in through the web app and save a delivery profile first. Requests use the HttpOnly session cookie. Browser writes require the configured Origin and JSON. The service uses current IST, a single kitchen per cart and zero fees. For a reproducible local demo, set server variable `TWIGGY_CLOCK_IST=19:00` before startup. Source closures override hours. Delivery uses the profile point or the evaluation city median. Travel takes `ceil(unrounded Haversine km × 60 / 18)` minutes, plus the longest preparation time. The service uses integer paise internally and INR on the wire.
+### Delivery setup
+
+Enter your address and city. The default ETA uses an approximate point derived from the city's restaurants. If you are at the delivery address, select **Use my current location**, grant permission, confirm the point and save the profile. **Use city estimate** followed by **Save profile** removes a saved delivery point from the profile. Changing city or address discards the proposed point. An estimate uses straight-line distance and simulated speed. It does not include road routing or traffic.
+
+The demo defaults to 19:00 IST. To use current IST with `deploy/demo.yml`, set an explicitly empty `TWIGGY_CLOCK_IST=` in the local Compose environment file. A valid `HH:MM` value fixes the simulation at that time. For the standalone API, leaving the setting unset also selects current IST. The app shows the active clock. Orders already placed follow the independent accelerated simulator.
+
+### Requests
+
+Sign in through the web app and save a delivery profile first. Requests use the HttpOnly session cookie. Browser writes require the configured Origin and JSON. Carts use a single kitchen and zero fees. Source closures override hours. Delivery uses the saved point or a city estimate. Travel takes `ceil(unrounded Haversine km × 60 / 18)` minutes, plus the longest preparation time. The service uses integer paise internally and INR on the wire.
 
 | Request | Behavior |
 | --- | --- |
@@ -214,6 +229,7 @@ The four MCP tools and the following web API calls use the same commerce transac
 2. **Confirm.** Wait for explicit approval. POST `/api/orders/place` with the current `confirmation_id` and a fresh `request_id`. Above ₹2,000, the first approval returns `ok: false` and `RECONFIRM_REQUIRED` with a replacement preview. Show it, obtain a separate approval and use the replacement ID and a new key before the original deadline. ₹2,000 exactly needs one approval. No approval overrides the budget. A successful placement clears the cart and advances its revision.
 3. **Track or recover.** POST `/api/orders/track` with `{"order_id":"<returned UUID>"}`. If the final placement response was lost, use `{"order_id":"request:<final request_id>"}`. A missing receipt does not prove a concurrent request has finished. Recheck the receipt and cart before considering a fresh preview. Never replay placement automatically. An unkeyed placement has no recovery selector.
 4. **Cancel.** POST `/api/orders/cancel` with the actual order UUID in `order_id`. A second cancellation returns the cancelled order. Once preparation starts, the response is `TOO_LATE_TO_CANCEL`.
+5. **Original ETA.** A signed-in owner can read `GET /api/orders/{order_id}/estimate`. The original estimate stays available after cancellation or delivery. Older orders have the total only. New receipts also show the slowest dish's prep and rounded travel minutes. Reopening a receipt never recalculates it from a new address or menu.
 
 The simulator records PLACED immediately, ACCEPTED at 15 seconds, PREPARING at 45, OUT_FOR_DELIVERY at 90 and DELIVERED at 150. These times are separate from the food ETA and fixed availability clock. The configured API starts the worker automatically. It reads due jobs from PostgreSQL on startup and polls again one second after each batch. Tracking and cancellation also process overdue transitions under the order lock.
 
@@ -261,6 +277,8 @@ pnpm dev
 ```
 
 ## Evaluation results & live verification
+
+The table below records earlier runs. See the [Phase 9 report](docs/PHASE_9_BATCH_4.md) for the current local candidate and its separate deterministic checks.
 
 All evaluations ran against the unchanged strict oracle (`evals/oracle.py`) on a disposable loopback PostgreSQL stack at `19:00 IST`. The live Gemini runs used `gemini-3.5-flash-lite` on the **free tier** (`$0`).
 

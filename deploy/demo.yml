@@ -75,6 +75,7 @@ services:
       SUPABASE_PUBLIC_KEY: standalone-local-auth
       WEB_ORIGIN: http://127.0.0.1:3010
       GENIE_LIVE: "false"
-      TWIGGY_CLOCK_IST: "19:00"
+      # Unset pins the demo. An explicitly empty value selects current IST.
+      TWIGGY_CLOCK_IST: "${TWIGGY_CLOCK_IST-19:00}"
 volumes:
   data:

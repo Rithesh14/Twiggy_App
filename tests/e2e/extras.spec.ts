@@ -229,6 +229,8 @@ test("independent accounts share contributions and the owner reviews changes", a
   await expect(join).not.toContainText("Private test address");
   await panel.getByRole("button", { name: "Review group" }).click();
   await expect(panel.getByRole("button", { name: "Confirm group order" })).toBeVisible();
+  await expect(panel.getByText(/min prep.*min travel/)).toBeVisible();
+  await expect(join.getByText(/min prep.*min travel/)).toHaveCount(0);
   await join.getByRole("button", { name: "Add D2114" }).click();
   await expect(panel.getByText("Group total ₹544")).toBeVisible({ timeout: 9000 });
   await expect(panel.getByText(/changed from ₹272 to ₹544/)).toBeVisible();
@@ -262,6 +264,16 @@ test("independent accounts share contributions and the owner reviews changes", a
   await expect(panel.getByText(/Group order placed/)).toBeVisible();
   await expect(join.getByText(/Group unavailable/)).toBeVisible({ timeout: 9000 });
   await expect(join.getByText(/Group total/)).toHaveCount(0);
+  await expect(panel.getByText(/Original ETA .* min .* prep .* travel/)).toBeVisible();
+  const orderId = (await panel.locator(".review").innerText()).match(/[a-f0-9-]{36}/i)?.[0];
+  expect(orderId).toBeTruthy();
+  const cancel = await page.request.post("/api/orders/cancel", {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { order_id: orderId },
+  });
+  expect(cancel.ok()).toBe(true);
+  await expect(panel.getByText(/Group order cancelled/)).toBeVisible({ timeout: 9000 });
+  await expect(panel.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
   await guest.close();
 });
 

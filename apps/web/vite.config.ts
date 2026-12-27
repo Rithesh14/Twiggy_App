@@ -6,7 +6,7 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
-  "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
+  "Permissions-Policy": "microphone=(self), camera=(), geolocation=(self)",
 };
 
 export default defineConfig({

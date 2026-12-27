@@ -4,14 +4,17 @@ import base64
 import hmac
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..availability import clock_info, minute_of_day, schedule, serves_lunch
 from .client import Data, Tools
 from .conversation import hearty
+from .delivery import Question, explain, question, tracking
 from .language import Google, Intent, budget_answer, interpret, refine
 
 
@@ -80,14 +83,27 @@ PUBLIC = (
 )
 
 
-MENU_FORMAT = 2
+MENU_FORMAT = 3
 
 
 def stale_menu(data: Data) -> bool:
     return bool(data.get("options") or data.get("pool")) and data.get("menu_format") != MENU_FORMAT
 
 
-def present(data: Data, cart: Data) -> Data:
+def closed_menu(data: Data, minute: int) -> bool:
+    # Invalidate the page as a unit so "the second one" never changes meaning.
+    offers: list[Data] = data.get("pool") or data.get("options") or []
+    for option in offers:
+        if hours := option.get("open_hours"):
+            window = schedule(hours)
+            if window is None or not window.contains(minute):
+                return True
+    return False
+
+
+def present(data: Data, cart: Data, fixed: str | None = None) -> Data:
+    clock = clock_info(fixed)
+    minute = minute_of_day(clock["time"])
     visible = {k: data[k] for k in PUBLIC if k in data}
     if card := visible.get("card"):
         if (
@@ -96,13 +112,37 @@ def present(data: Data, cart: Data) -> Data:
             or datetime.fromisoformat(card["expires_at"]) <= datetime.now(UTC)
         ):
             visible["card"] = None
-    if data.get("version") != cart["version"] or stale_menu(data):
+    if data.get("version") != cart["version"] or stale_menu(data) or closed_menu(data, minute):
         visible.update(options=[], has_more=False)
         if data.get("options"):
             visible.update(
                 reply="That menu is out of date. What should I look for now?", suggestions=True
             )
-    return {**visible, "cart": cart}
+    elif visible.get("options"):
+        options: list[Data] = []
+        delivery: Data = cart.get("delivery") or {}
+        for offer in visible["options"]:
+            item = dict(offer)
+            if (hours := item.pop("open_hours", None)) and (window := schedule(hours)):
+                item["availability"] = window.status(minute)
+            # Use verified minutes only. Rounded kilometres cannot reconstruct travel.
+            if (prep := item.get("prep_minutes")) is not None:
+                if cart.get("items") == [] and item["eta_minutes"] >= prep:
+                    item["travel_minutes"] = item["eta_minutes"] - prep
+                elif (
+                    item.get("restaurant_id") == cart.get("restaurant_id")
+                    and (travel := delivery.get("travel_minutes")) is not None
+                    and item["eta_minutes"] >= prep + travel
+                ):
+                    item["travel_minutes"] = travel
+                    item["basket_prep_minutes"] = item["eta_minutes"] - travel
+            options.append(item)
+        visible["options"] = options
+    # Presentation data is never part of the cart frozen by preview_order.
+    public_cart = cart.copy()
+    if detail := public_cart.pop("delivery", None):
+        visible["delivery"] = detail
+    return {**visible, "cart": public_cart, "clock": clock}
 
 
 def handle(session: str, card: str) -> str:
@@ -171,6 +211,8 @@ class Controller:
         if self.turn.cart_version != self.cart["version"]:
             return "Your cart changed. Review the latest items before trying again."
         text = self.turn.text.strip()
+        if inquiry := self.delivery_question():
+            return await self.delivery(inquiry)
         waiting = self.s.pop("await_budget", False)
         if waiting:
             text = budget_answer(text)
@@ -186,6 +228,8 @@ class Controller:
             self.clear()
             self.s.pop("search_guards", None)
             return "Search filters cleared. Your profile and basket limits still apply. What sounds good?"
+        if i.action == "clarify" and i.target == "deadline":
+            return "What is the maximum delivery time in whole minutes? Try “show dosa within 25 minutes”."
         if i.action == "clarify":
             guards = restrictions(self.s.get("filters", {}))
             self.clear()
@@ -300,6 +344,8 @@ class Controller:
                 i.minimum_paise = self.s.get("minimum_paise")
         if i.action == "sort":
             if not self.s.get("filters") and not self.s.get("options"):
+                if i.target == "fastest" and "delivery" in text.lower():
+                    return await self.search(Intent("search", "fastest"))
                 return "Which dishes should I compare?"
             if self.s.get("replacement"):
                 return "Which replacement should I use?"
@@ -321,6 +367,12 @@ class Controller:
         if i.action == "cart":
             if not self.cart["items"]:
                 return "Your basket is empty. What would you like to eat?"
+            if "CITY_CONFLICT" in self.cart["blockers"]:
+                return await self.delivery(Question("eta", basket=True))
+            if "RESTAURANT_CLOSED" in self.cart["blockers"]:
+                return explain(
+                    Question("hours"), self.cart.get("delivery") or {"is_open": False}, None
+                )
             n = sum(d["quantity"] for d in self.cart["items"])
             return f"Your basket has {n} {'item' if n == 1 else 'items'} for ₹{self.cart['total']}. Estimated delivery is {self.cart['eta_minutes']} minutes."
         if i.action == "social":
@@ -384,6 +436,8 @@ class Controller:
         return "Which dish should I search for with those limits?"
 
     def clear(self) -> None:
+        self.s.pop("delivery_question", None)
+        self.s.pop("delivery_dish", None)
         self.s.pop("await_spice", None)
         self.s.pop("await_budget", None)
         self.s.pop("meal", None)
@@ -423,7 +477,7 @@ class Controller:
         if result.get("code") == "FEATURE_UNAVAILABLE" and i.filters.get("prefer_usual"):
             return "Suggestions are off. Open My usual to enable them."
         if result.get("code") == "RESTAURANT_CLOSED":
-            return "No kitchens are open in your city right now. Please try again later."
+            return str(result["message"])
         vendors = list(require(result)["restaurants"])
         # One cart read, plus room for a possible update and preview, within six calls.
         page_limit = 3 if i.action in {"named", "pick"} else 5
@@ -443,12 +497,8 @@ class Controller:
         for vendor in vendors:
             if i.meal == "dinner" and vendor["cuisine"] == "Desserts":
                 continue
-            if i.meal == "lunch":
-                start, end = vendor["open_hours"].split("-")
-                if not (
-                    start <= "12:30" < end if start < end else "12:30" >= start or "12:30" < end
-                ):
-                    continue
+            if i.meal == "lunch" and not serves_lunch(vendor.get("open_hours", "")):
+                continue
             for dish in vendor["matches"]:
                 key_id = dish["dish_id"]
                 record = (vendor["restaurant_id"], dish)
@@ -472,6 +522,8 @@ class Controller:
                         **dish,
                         "restaurant": vendor["name"],
                         "restaurant_id": vendor["restaurant_id"],
+                        "open_hours": vendor.get("open_hours"),
+                        "distance_km": vendor.get("distance_km"),
                         "quantity": i.filters.get("quantity", 1),
                     }
                 )
@@ -553,6 +605,8 @@ class Controller:
             offers.sort(key=lambda dish: dish[key], reverse=key == "rating")
         self.s["pool"] = offers[:40]
         self.list_options(0)
+        if i.target == "fastest":
+            return f"Shortest delivery time first. The quickest estimate is {offers[0]['eta_minutes']} minutes. Which one would you like?"
         if i.target in sorting:
             label = {
                 "price": "Lowest price",
@@ -591,7 +645,8 @@ class Controller:
         if i.filters.get("quantity", 1) > 1:
             return f"Here are matching dishes for {i.filters['quantity']} portions of the same dish. Prices are per portion. Which should I add?"
         if "max_eta_minutes" in i.filters:
-            return f"These should arrive within {i.filters['max_eta_minutes']} minutes. Which one would you like?"
+            best = min(d["eta_minutes"] for d in self.s["options"])
+            return f"These estimates are within {i.filters['max_eta_minutes']} minutes. The quickest on this page is {best} min. Which one would you like?"
         if i.filters.get("cuisine") == "Desserts":
             return "Here are some sweet options for after your meal. Which one looks good?"
         if i.filters.get("max_spice_level") == 2:
@@ -715,7 +770,12 @@ class Controller:
         )
         self.s.update(
             options=[
-                {**d, "quantity": line["quantity"], "restaurant": label}
+                {
+                    **d,
+                    "quantity": line["quantity"],
+                    "restaurant": label,
+                    "restaurant_id": self.cart["restaurant_id"],
+                }
                 for d in sorted(result["dishes"], key=lambda d: d["price"])[:4]
             ],
             replacement=[dish, "cheaper"],
@@ -800,6 +860,8 @@ class Controller:
         return self.card(data, identifier, 1)
 
     async def approve(self) -> str:
+        if "RESTAURANT_CLOSED" in self.cart.get("blockers", []):
+            return "This kitchen is closed. No order was placed. Your basket is unchanged."
         if not self.old or str(self.turn.card_id) != self.old["id"]:
             return "No current review matches that approval. Would you like a new preview?"
         self.s["uncertain"] = self.key
@@ -843,7 +905,104 @@ class Controller:
             return await self.review()
         return "I couldn't verify the receipt. Check tracking again, or type “review again” to request a fresh preview."
 
-    async def order(self, i: Intent) -> str:
+    def delivery_question(self) -> Question | None:
+        previous = self.s.pop("delivery_dish", None)
+        q = question(self.turn.text, self.s.pop("delivery_question", None))
+        if (
+            previous
+            and q
+            and q.topic in {"eta", "distance", "hours"}
+            and q.position is None
+            and not q.basket
+            and re.search(r"\b(it|this|that|its)\b", self.turn.text, re.I)
+        ):
+            for pos, offer in enumerate(self.s.get("options") or [], 1):
+                if offer["dish_id"] == previous:
+                    return replace(q, position=pos)
+        return q
+
+    async def delivery(self, q: Question) -> str:
+        if q.topic == "formula":
+            return explain(q, {}, None)
+        options: list[Data] = self.s.get("options") or []
+        has_basket = bool(self.cart["items"])
+        active = [
+            key
+            for key, o in self.s.get("orders", {}).items()
+            if o["status"] not in {"CANCELLED", "DELIVERED"}
+        ]
+        if q.topic == "order" or (
+            q.topic == "eta"
+            and not q.basket
+            and q.position is None
+            and active
+            and not options
+            and not has_basket
+        ):
+            key = active[0] if len(active) == 1 else ""
+            return await self.order(Intent("track", key), hindi=q.hindi)
+        if not q.position and not q.basket and q.topic == "eta" and active:
+            return "Do you mean a placed order or the food you're choosing?"
+        if q.position is None and (has_basket or q.basket):
+            if not has_basket:
+                return "Your basket is empty. Which dish should I check?"
+            if "CITY_CONFLICT" in self.cart.get("blockers", []):
+                return "That kitchen is in a different city. Which dish should I look for here?"
+            return explain(
+                q,
+                self.cart.get("delivery") or {},
+                self.cart.get("eta_minutes"),
+                multiple=len(self.cart["items"]) > 1,
+            )
+        if not options:
+            return "Which dish should I look up to check delivery?"
+        if (
+            q.position is None
+            and len(options) > 1
+            and (q.topic == "eta" or len({o["restaurant_id"] for o in options}) != 1)
+        ):
+            self.s["delivery_question"] = dict(
+                topic=q.topic, deadline=q.deadline, strict=q.strict, hindi=q.hindi
+            )
+            return "Which option should I check? You can say “the first one”."
+        if (pos := q.position or 1) > len(options):
+            return "Which of the displayed options should I check?"
+        target = options[pos - 1]
+        if not target.get("restaurant_id"):
+            self.clear()
+            return "I need to refresh those options. Which dish would you like?"
+        # Recheck rather than quoting a stored result after a closure or menu update.
+        args = {
+            "restaurant_id": target["restaurant_id"],
+            "limit": 50,
+            "quantity": target.get("quantity", 1),
+        }
+        result = require(
+            await self.tools.call("get_menu", args, replacement=self.s.get("replacement"))
+        )
+        facts: Data = result.get("delivery") or {}
+        if not result["is_open"]:
+            self.clear()
+            return explain(q, {**facts, "is_open": False}, None)
+        if q.position:
+            self.s["delivery_dish"] = target["dish_id"]
+        if q.topic != "eta":
+            return explain(q, facts, None)
+        dish = next((d for d in result["dishes"] if d["dish_id"] == target["dish_id"]), None)
+        if not dish or any(
+            dish[k] != target.get(k) for k in ("eta_minutes", "price", "name", "prep_minutes")
+        ):
+            self.clear()
+            return "That option changed. Shall I search again for a current estimate?"
+        eta = dish["eta_minutes"]
+        travel = facts.get("travel_minutes")
+        if travel is not None and eta - travel >= dish["prep_minutes"]:
+            facts = {**facts, "prep_minutes": eta - travel}
+        return explain(
+            q, facts, eta, multiple=bool(self.cart["items"]) and not self.s.get("replacement")
+        )
+
+    async def order(self, i: Intent, *, hindi: bool = False) -> str:
         orders: dict[str, Data] = self.s.get("orders", {})
         ids = [
             key
@@ -857,7 +1016,10 @@ class Controller:
         key = i.target or ids[0]
         if key not in orders:
             return "Which of your displayed orders should I check?"
-        result = require(await self.tools.call(i.action + "_order", {"order_id": key}))
-        order = result["order"]
+        result = await self.tools.call(i.action + "_order", {"order_id": key})
+        if i.action == "cancel" and result.get("code") == "TOO_LATE_TO_CANCEL":
+            tracked = require(await self.tools.call("track_order", {"order_id": key}))
+            self.record(tracked["order"])
+        order = require(result)["order"]
         self.record(order)
-        return "Order " + order["status"].lower().replace("_", " ") + "."
+        return tracking(order, hindi)

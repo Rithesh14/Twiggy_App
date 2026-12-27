@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { groupRequest, sameReview } from "../src/genie/groupApi.ts";
 import { toHinglish } from "../src/genie/hinglish.ts";
 import {
+  basketEta,
   buildClaudeCommand,
   timeline,
   sendTurn,
@@ -240,4 +241,18 @@ test("toHinglish converts Devanagari hi-IN speech to natural Roman Hinglish", ()
   expect(toHinglish("बिना मूंगफली के पनीर 300 से कम।")).toBe("bina moongfali ke paneer 300 se kam");
   expect(toHinglish("Dosa है क्या खाने को")).toBe("Dosa hai kya khane ko");
   expect(toHinglish("पसंद")).toBe("pasand");
+});
+
+test("basket ETA hides unusable estimates when the city changes or kitchen closes", () => {
+  const cart = { ...state.cart, eta_minutes: 25000 };
+  expect(basketEta({ ...cart, blockers: ["CITY_CONFLICT"] })).toBe("Different city");
+  expect(basketEta({ ...cart, blockers: ["RESTAURANT_CLOSED"] })).toBe("Kitchen closed");
+  expect(basketEta({ ...cart, blockers: [], eta_minutes: 25 })).toBe("25 min");
+});
+
+test("delivery information stays separate from the quoted cart", () => {
+  const delivery = { is_open: true, availability: "Open · Closes at 23:00", travel_minutes: 8 };
+  const parsed = chatSchema.parse({ ...state, delivery });
+  expect(parsed).toHaveProperty("delivery", delivery);
+  expect(parsed.cart).toEqual(state.cart);
 });

@@ -1,5 +1,30 @@
 # Known issues and open decisions
 
+## Phase 9 · Post-audit release gate (27 December 2026)
+
+- **Supabase migration gate (blocker for hosted deploy):** `migrations/versions/0006_checkout_locks.py` adds `twiggy.lock_kitchen(text)` (`SECURITY DEFINER`, `EXECUTE` granted only to `twiggy_runtime`). `apps/api/db/connection.py` checks execute privilege on it inside `/readyz`. Do **not** deploy `0a2f093f…` to Railway until hosted Supabase is migrated from `user_names` (`0005`) to `checkout_locks` (`0006`).
+- **Minor cosmetic notes (non-blocking):** `distance_km` renders to 3 decimals (e.g. `7.562 km`) and `.offer > small` lines sit slightly tight on dish cards, though legible with zero horizontal overflow at `1280px` and `360px`. The `32px` header `SignalOrb` displays its smooth CSS gradient fallback under SwiftShader/no-WebGL2 software rendering.
+- **Unverified in this audit:** Astra's `132/132` deterministic replay (`81/132` strict, `0` violations) was not re-run (backend ZIP `ea614b93…` unchanged). Real GPS, physical microphone/Bluetooth headset audio, and live Gemini evals were not re-run.
+
+## Phase 9, Batch 3 · local changes
+
+- Delivery questions use bounded English and selected Hindi and Hinglish phrasing. Unrecognized wording can still require rephrasing. Delivery questions about a displayed option recheck its menu. Ordinary offer cards represent the most recent search and can go stale between reads.
+- Distance is a straight-line estimate from the effective saved point or city estimate. Travel uses a simulated speed. No road routes or live traffic are available. Tracking gives a stage and, while active, the original estimate. It does not provide a live courier countdown.
+- The delivery details shown at review come from authenticated commerce calls. Guest views omit the host's location and travel breakdown. A change to basket quantity can briefly show the total alone until the next authenticated snapshot.
+- Provider checks used simulated responses. Free-form delivery claims have pattern-based safeguards. Live model quality and the full release verification remain unverified for this batch.
+
+## Phase 9, Batch 2 · local changes
+
+- The release requires Alembic revision `checkout_locks`. The hosted version below remains unchanged. Provision the revision before switching an existing installation to this build. The ordinary runtime cannot perform the migration.
+- Closing time is checked after lock waits and provisional writes, immediately before completing the transaction. Network delay, commit delay and browser refreshes can move the visible receipt past that time. Live IST requires an accurate server clock. The demo still defaults to fixed 19:00 IST.
+- The 150-second simulator is independent of the original food ETA. The database catches up missed transitions with their scheduled timestamps. A stopped worker or disconnected client can show updates late. Existing orders without a stored split only show their original total estimate. Local tests do not establish throughput or latency on the hosted system.
+
+## Phase 9, Batch 1 · local changes
+
+- Location requires browser support, permission and a secure context or loopback. Confirmation says the device is at the intended delivery address. No address lookup, independent address verification, road network or traffic service is involved. Browser accuracy varies. A point exactly matching the city median is displayed as a city estimate. Existing orders retain their original destination snapshots after profile changes.
+- Profiles 40–100 km from the city median retain their point with a warning. Beyond 100 km the existing fallback uses a city estimate. This heuristic cannot establish precise municipal boundaries.
+- Search cards can show the opening schedule and distance when the tool supplied both. A menu response alone may lack these fields. With a populated basket, Batch 3 can show the split when the same kitchen supplies verified travel minutes. Live-clock refreshes require connectivity. Administrative flag changes can invalidate a displayed option before a new search. Writes remain subject to commerce checks.
+
 ## Current hosted status (25 December 2026)
 
 Resolved since Phase 8 local baseline:
@@ -66,7 +91,7 @@ No failing local foundation check remains. These items limit what can be claimed
 - Price bands refer to the prospective basket total. Both ends are inclusive. “Under” is strict. The server checks the upper limit and the controller filters the lower bound before showing options. A lower bound is a search preference. Editing the basket later can reduce its value. An existing basket cap still applies.
 - Run integration tests and browser tests sequentially. Integration fixtures temporarily change the number of restaurants in a city. Browser profile estimation requires a complete city catalogue and can return a temporary error while those fixtures are active.
 
-- A new web profile uses the median latitude and longitude of the 20 restaurants in the selected city. Saved and legacy address points more than 100 km away use the same estimate for profile, personal basket and group delivery calculations. Nearby supplied coordinates can still produce long travel times. This is a simulator heuristic. Reads leave saved data untouched. An incomplete city catalogue prevents a new estimate. Street geocoding and real road travel times remain unavailable.
+- Without a confirmed point a new web profile uses the median latitude and longitude of the 20 restaurants in the selected city. Saved and legacy address points more than 100 km away use the same estimate for profile, personal basket and group delivery calculations. Nearby supplied coordinates can still produce long travel times. This is a simulator heuristic. Reads leave saved data untouched. An incomplete city catalogue prevents a new estimate. Street geocoding and real road travel times remain unavailable.
 - Local speech availability and installation depend on browser support and policy. Opening voice input checks local support where possible. Only a user action requests a pack download. A separate action starts listening. Pack installation and microphone accuracy have only simulated browser coverage.
 - Chat keeps up to eight question and reply pairs in memory in the current tab. Reloading or receiving another tab’s revision clears the local pairs. Up to eight assistant replies and their available redacted tool summaries are restored. Earlier versions stored no summaries. A provider HTTP failure can return local matches through MCP. It cannot add an item, retry an approval or bypass a failed MCP connection.
 

@@ -11,6 +11,7 @@ from .commerce.wire import Denial, query_fields
 from .db.groups import Action, manage
 from .db.identity import IdentityStore
 from .db.memory import configure
+from .db.orders import receipt_estimate
 from .service import Commerce
 
 
@@ -65,13 +66,22 @@ def register_rest(
                 raise Denied(400, "INVALID_REQUEST")
         return JSONResponse(await run_in_threadpool(configure, store.engine, actor, action))
 
+    @app.get("/api/orders/{order_id:uuid}/estimate")
+    async def estimate(r: Request, order_id: UUID) -> Response:
+        actor = await session(r)
+        try:
+            data = await run_in_threadpool(receipt_estimate, store.engine, actor, order_id)
+            return JSONResponse(data, headers={"Cache-Control": "no-store"})
+        except Denial as exc:
+            raise Denied(status(exc.code), exc.code) from None
+
     @app.post("/api/groups")
     async def group(r: Request) -> Response:
         actor = await session(r)
         try:
             action = Action.model_validate(await read_json(r))
             return JSONResponse(
-                await run_in_threadpool(manage, store.engine, actor, action, service.minute())
+                await run_in_threadpool(manage, store.engine, actor, action, service.minute)
             )
         except ValidationError:
             raise Denied(400, "INVALID_REQUEST") from None

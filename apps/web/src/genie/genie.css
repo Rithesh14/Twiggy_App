@@ -1020,6 +1020,29 @@
   color: var(--accent-hover);
 }
 
+.delivery-details {
+  margin: 4px 0 8px;
+  color: var(--ink-2);
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.delivery-details .num {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.order-timing {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.order-timing .num {
+  color: var(--ink);
+  font-weight: 550;
+}
+
 .order-total {
   font-size: 0.9rem;
   font-weight: 700;

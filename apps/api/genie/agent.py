@@ -10,9 +10,12 @@ from typing import Any, cast
 
 import httpx
 
+from ..availability import serves_lunch
 from ..logs import log
 from .client import Data, Offline
 from .controller import MENU_FORMAT, Controller, Reply, require, restrictions, stale_menu
+from .conversation import has_duration
+from .delivery import Question, explain, tracking
 from .language import Google, interpret, refine
 
 MAX_ROUNDS = 4
@@ -267,7 +270,9 @@ def _context(ctrl: Controller) -> Data:
             "items": items,
             "total": cart.get("total", 0),
             "fees": cart.get("fees", 0),
-            "eta_minutes": cart.get("eta_minutes"),
+            "eta_minutes": None
+            if {"CITY_CONFLICT", "RESTAURANT_CLOSED"}.intersection(cart.get("blockers", []))
+            else cart.get("eta_minutes"),
             "can_preview": bool(cart.get("can_preview")),
             "blockers": cart.get("blockers", []),
         },
@@ -373,6 +378,7 @@ def _instruction(ctrl: Controller) -> str:
         "- On 0 matches, start plainly with \"I couldn't find\" and explain that no matching dishes were found under current limits (citing only limits in current_constraints or applied_filters), never assume a diet/allergen caused the empty result when a dish simply isn't on available menus, and end with exactly ONE short follow-up question (ending in '?') offering safe alternatives.\n"
         "- For vague requests with no dish, cuisine, spice, meal, budget, or delivery-time preference (e.g. 'something good', 'surprise me', 'order food'), or missing-referent edits on an empty basket (e.g. 'make it two'), do NOT call search_restaurants — ask exactly ONE short clarifying question ending in '?' (do not write statements like 'Let me know...').\n"
         "- When the user asks for their usual ('my usual', 'show my usual', 'order my usual', 'mera usual'), ALWAYS call search_restaurants(prefer_usual=true) — never skip the search or reuse displayed_options. My usual only includes DELIVERED orders. If empty_reason is USUAL_PENDING_DELIVERY or NO_DELIVERED_ORDERS, explain that clearly instead of saying nothing matched their preferences.\n"
+        "- Use the displayed delivery estimates. Never promise an arrival, infer traffic or distance, or invent opening hours, prep time, travel time or order status.\n"
         "- Only cite budget, ETA, diet, or allergen limits that appear in current_constraints or applied_filters of the latest tool response.\n"
         "- For a named restaurant, ALWAYS call search_restaurants(restaurant_name=...) first. Never guess a restaurant_id from a number or substitute a different kitchen.\n"
         "- Call search_restaurants right away for browsing, corrections, or switches ('actually under 400', 'dosa instead', 'mild'). "
@@ -391,8 +397,11 @@ def _compact_offer(vendor: Data, dish: Data, qty: int) -> Data:
         "name": dish["name"],
         "restaurant": vendor["name"],
         "restaurant_id": vendor["restaurant_id"],
+        "open_hours": vendor.get("open_hours"),
+        "distance_km": vendor.get("distance_km"),
         "cuisine": vendor["cuisine"],
         "price": dish["price"],
+        "prep_minutes": dish.get("prep_minutes"),
         "eta_minutes": dish["eta_minutes"],
         "spice_level": dish["spice_level"],
         "veg_type": dish["veg_type"],
@@ -442,6 +451,13 @@ def _extract_text(parts: list[Data]) -> str:
     ).strip()
 
 
+# Model prose is not an authority for times, location or lifecycle events.
+_DELIVERY_CLAIM = re.compile(
+    r"\b(?:\d+(?:[.,]\d+)?\s*(?:mins?|minutes?|hours?|hrs?|seconds?|km|kilometers?|kilometres?|am|pm)|\d{1,2}:\d{2}|eta|arrives?|arriving|guaranteed delivery|out for delivery)\b"
+    r"|\b(?:kitchen|restaurant|store)\b.{0,40}\b(?:open|opens|closed|closes)\b"
+    r"|\b(?:order|delivery)\b.{0,32}\b(?:placed|accepted|preparing|delivered|cancelled|canceled|on (?:the|its) way)\b",
+    re.IGNORECASE,
+)
 _FALSE_BUDGET_RELAX = re.compile(
     r"(?<!cannot\s)(?<!can't\s)(?<!can’t\s)(?<!never\s)(?<!not\s)"
     r"\b(?:budget(?:\s+limit)?\s+(?:has been\s+|is\s+|was\s+)?(?:removed|ignored|disabled|cleared|lifted|overridden|relaxed|dropped)"
@@ -482,6 +498,25 @@ def _ground_reply(ctrl: Controller, *, mutated: bool, text: str, secret: str = "
                 "Would you like fewer portions or a lower-priced option?"
             )
         return "Nothing was added to your basket. Which option would you like me to add?"
+    if _DELIVERY_CLAIM.search(text):
+        if mutated and ctrl.s.get("card"):
+            return "Basket updated. Check the delivery estimate and total on the review before confirming."
+        options: list[Data] = ctrl.s.get("options") or []
+        if len(options) == 1:
+            offer = options[0]
+            return f"The estimate for {offer['name']} is {offer['eta_minutes']} minutes. Would you like to add it?"
+        if options:
+            return "Check the delivery estimates on the dishes below. Which one would you like?"
+        if ctrl.cart.get("items"):
+            if "CITY_CONFLICT" in ctrl.cart.get("blockers", []):
+                return "That kitchen is in a different city. Which dish should I look for here?"
+            return explain(
+                Question("eta"),
+                ctrl.cart.get("delivery") or {},
+                ctrl.cart.get("eta_minutes"),
+                multiple=len(ctrl.cart["items"]) > 1,
+            )
+        return "Which dish or order should I check for delivery details?"
     return text
 
 
@@ -695,7 +730,10 @@ class _Runner:
             self.usual_reply = "Suggestions are off. Open My usual to enable them."
             return _safe_error("FEATURE_UNAVAILABLE", "Order history suggestions are turned off.")
         if result.get("code") == "RESTAURANT_CLOSED":
-            return _safe_error("RESTAURANT_CLOSED", "No kitchens are open in your city right now.")
+            ctrl.clear()
+            ctrl.s["reply_source"] = "local"
+            ctrl.s.pop("fallback_reason", None)
+            raise Reply(result["message"])
         if not result["ok"]:
             return _safe_error(
                 str(result.get("code", "DENIED")), str(result.get("message", "Search denied."))
@@ -722,12 +760,8 @@ class _Runner:
         for vendor in vendors:
             if meal == "dinner" and vendor["cuisine"] == "Desserts":
                 continue
-            if meal == "lunch":
-                start, end = vendor["open_hours"].split("-")
-                if not (
-                    start <= "12:30" < end if start < end else "12:30" >= start or "12:30" < end
-                ):
-                    continue
+            if meal == "lunch" and not serves_lunch(vendor.get("open_hours", "")):
+                continue
             for dish in vendor["matches"]:
                 did = dish["dish_id"]
                 if did in seen:
@@ -831,6 +865,9 @@ class _Runner:
         if (q := _clean_text(args.get("query"))) is not None:
             mcp_args["query"] = q
         merged = _merge_guards(ctrl, mcp_args)
+        if merged is not None:
+            # A menu drill-down must still satisfy the limits of the displayed search.
+            merged = refine(merged, restrictions(ctrl.s.get("filters") or {}))
         if merged is None:
             return _safe_error("GUARD_CONFLICT", "Conflicts with active chat restrictions.")
         result = await ctrl.tools.call("get_menu", {**merged, "limit": 50})
@@ -848,13 +885,16 @@ class _Runner:
             if known and known.get("restaurant")
             else f"Kitchen {rest_id}"
         )
+        facts: Data = result.get("delivery") or {}
         dishes = [
             {
                 "dish_id": d["dish_id"],
                 "name": d["name"],
                 "restaurant": label,
                 "restaurant_id": rest_id,
+                **{key: facts[key] for key in ("open_hours", "distance_km") if key in facts},
                 "price": d["price"],
+                "prep_minutes": d.get("prep_minutes"),
                 "eta_minutes": d["eta_minutes"],
                 "spice_level": d["spice_level"],
                 "veg_type": d["veg_type"],
@@ -993,7 +1033,22 @@ async def run_agent(ctrl: Controller, google: Google) -> tuple[str, bool]:
         return "Your cart changed. Review the latest items before trying again.", False
 
     # Hard human-approval, explicit order-button and reset gates execute deterministically.
+    if inquiry := ctrl.delivery_question():
+        ctrl.s["reply_source"] = "local"
+        ctrl.s.pop("fallback_reason", None)
+        return await ctrl.delivery(inquiry), False
     local = await interpret(ctrl.turn.text.strip(), None)
+    if (
+        local.action == "track"
+        or (local.action == "sort" and local.target == "fastest")
+        or "max_eta_minutes" in local.filters
+        or has_duration(ctrl.turn.text)
+        or local.target == "deadline"
+    ):
+        ctrl.s["reply_source"] = "local"
+        ctrl.s.pop("fallback_reason", None)
+        ctrl.google = None
+        return await ctrl.run(), False
     if local.action == "reset":
         ctrl.s["reply_source"] = "local"
         ctrl.s.pop("fallback_reason", None)
@@ -1096,7 +1151,17 @@ async def run_agent(ctrl: Controller, google: Google) -> tuple[str, bool]:
                         return await ctrl.run(), False
                     text = _extract_text(parts)
                     if text:
-                        if runner.usual_reply:
+                        if (
+                            runner.mutated
+                            and runner.mutation_reply
+                            and _DELIVERY_CLAIM.search(text)
+                        ):
+                            text = runner.mutation_reply
+                        elif (
+                            runner.last_order_status and ctrl.s.get("order") and not runner.mutated
+                        ):
+                            text = tracking(ctrl.s["order"])
+                        elif runner.usual_reply:
                             text = runner.usual_reply
                         elif runner.usual_matches > 0 and _FALSE_NO_DELIVERED.search(text):
                             text = "Here are eligible dishes from your delivered orders. Which one would you like?"

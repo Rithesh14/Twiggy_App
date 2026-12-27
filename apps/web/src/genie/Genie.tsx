@@ -1,3 +1,4 @@
+import { DeliveryDetails } from "./DeliveryDetails.tsx";
 import type { AccountProfile } from "../account/api.ts";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Basket } from "./Basket.tsx";
@@ -13,6 +14,7 @@ import {
 } from "./chat.ts";
 import "./genie.css";
 import { ClaudeCode } from "./ClaudeCode.tsx";
+import { OrderEstimate } from "./OrderEstimate.tsx";
 import { Extras } from "./Extras.tsx";
 import { type OrbState, SignalOrb } from "./SignalOrb.tsx";
 import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
@@ -257,6 +259,7 @@ export function Genie({
   const [connected, setConnected] = useState(false);
   const busy = useRef(false);
   const sheet = useRef<HTMLDialogElement>(null);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   const ordersDialog = useRef<HTMLDialogElement>(null);
   const dialogue = useRef<HTMLDivElement>(null);
   const inflight = useRef<AbortController | null>(null);
@@ -306,7 +309,15 @@ export function Genie({
         if (source) return;
         cursor = next.cursor ?? 0;
         source = new EventSource(`/api/events?after=${cursor}&groups=1`);
-        source.onopen = () => setConnected(true);
+        let opened = false;
+        source.onopen = () => {
+          setConnected(true);
+          if (opened) {
+            void load();
+            window.dispatchEvent(new Event("twiggy-groups"));
+          }
+          opened = true;
+        };
         source.onerror = () => setConnected(false);
         source.addEventListener("groups", () => window.dispatchEvent(new Event("twiggy-groups")));
         source.addEventListener("expired", () => {
@@ -322,6 +333,13 @@ export function Genie({
           const id = Number(e.lastEventId);
           if (!Number.isSafeInteger(id) || id <= cursor) return;
           cursor = id;
+          try {
+            if (JSON.parse(e.data)?.kind === "order") {
+              window.dispatchEvent(new Event("twiggy-orders"));
+            }
+          } catch {
+            // Ignore malformed event payloads so the scheduled reload still runs.
+          }
           // A single checkout can commit several changes in the same event batch.
           if (pending === undefined) {
             pending = setTimeout(() => {
@@ -352,6 +370,27 @@ export function Genie({
       inflight.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (chat?.clock?.fixed !== false) return;
+    // The browser schedules a refresh. Only the server decides availability.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function refresh() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      sync.current("reload");
+      schedule();
+    }
+    function schedule() {
+      timer = setTimeout(refresh, 60_000 - (Date.now() % 60_000) + 350);
+    }
+    schedule();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [chat?.clock?.fixed]);
 
   useEffect(() => {
     setExpired(false);
@@ -423,7 +462,18 @@ export function Genie({
       const nextCart = await updateCart(chat.cart.version, dishId, operation, quantity);
       // Invalidate any stale review card and drop drafts tied to the old cart version.
       if (draftCartVersion.current !== nextCart.version) setDraft("");
-      setChat((prev) => (prev ? { ...prev, cart: nextCart, card: null } : prev));
+      setChat((prev) =>
+        prev
+          ? {
+              ...prev,
+              cart: nextCart,
+              delivery: undefined,
+              card: null,
+              options: [],
+              has_more: false,
+            }
+          : prev,
+      );
     } catch (e) {
       if (e instanceof Error && e.message === "Session expired. Sign in again.") {
         setError(e.message);
@@ -468,6 +518,7 @@ export function Genie({
   const basket = cart && (
     <Basket
       cart={cart}
+      delivery={chat?.delivery}
       send={send}
       editCart={editCart}
       cartBusy={cartBusy}
@@ -558,7 +609,10 @@ export function Genie({
               className="link nav-orders"
               type="button"
               disabled={!chat}
-              onClick={() => ordersDialog.current?.showModal()}
+              onClick={() => {
+                setOrdersOpen(true);
+                ordersDialog.current?.showModal();
+              }}
             >
               <svg
                 aria-hidden="true"
@@ -607,11 +661,17 @@ export function Genie({
           </nav>
         </div>
         <div className="prefs-meta">
+          {chat?.clock && (
+            <small>
+              {chat.clock.fixed ? "Demo time" : "Local time"} · {chat.clock.time} IST
+            </small>
+          )}
+          {profile.locationSource === "address" && <small>ETA from saved location</small>}
           {profile.locationSource === "city_median" && (
             <small>
               {profile.adjusted
                 ? "Location outside the city area. Using a city-based ETA."
-                : "City-based ETA · Estimated from the city centre"}
+                : "City-based ETA · Approximate location"}
             </small>
           )}
           {profile.distant && (
@@ -690,12 +750,29 @@ export function Genie({
                       <DietMark type={d.veg_type} />
                       <span>{d.name}</span>
                     </h3>
+                    {(d.availability || d.distance_km != null) && (
+                      <small>
+                        {d.availability && <>{d.availability} IST</>}
+                        {d.availability && d.distance_km != null && " · "}
+                        {d.distance_km != null && <>≈ {d.distance_km} km straight line</>}
+                      </small>
+                    )}
+                    {d.prep_minutes != null && (
+                      <small>
+                        {d.basket_prep_minutes != null && "Basket · "}
+                        {d.basket_prep_minutes ?? d.prep_minutes} min prep
+                        {d.travel_minutes != null && <> + {d.travel_minutes} min travel</>}
+                      </small>
+                    )}
                     {(d.quantity ?? 1) > 1 && (
                       <small>{d.quantity} portions · price per portion</small>
                     )}
                     <p className="offer-specs">
                       <span>{d.veg_type}</span> · <span>Spice {d.spice_level}/5</span>{" "}
-                      <SpiceMeter level={d.spice_level} /> · <span>{d.eta_minutes} min</span>
+                      <SpiceMeter level={d.spice_level} /> ·{" "}
+                      <span>
+                        {chat.cart.items.length ? "Basket ETA" : "ETA"} {d.eta_minutes} min
+                      </span>
                     </p>
                     <p>
                       {d.allergens.length
@@ -751,8 +828,9 @@ export function Genie({
                   <strong>{money(cart.total)}</strong>
                 </div>
                 <p>
-                  {card.destination} · {cart.eta_minutes} min
+                  {card.destination} · Estimated delivery {cart.eta_minutes} min
                 </p>
+                <DeliveryDetails cart={cart} details={chat?.delivery} />
                 {!connected ? (
                   <p role="status">Reconnect before confirming.</p>
                 ) : (
@@ -870,7 +948,8 @@ export function Genie({
           >
             Open basket · {cart.items.reduce((n, l) => n + l.quantity, 0)}{" "}
             <b>
-              {money(cart.total)} {cart.eta_minutes !== null ? ` · ${cart.eta_minutes} min` : ""}
+              {money(cart.total)}{" "}
+              {cart.can_preview && cart.eta_minutes !== null ? ` · ${cart.eta_minutes} min` : ""}
             </b>
           </button>
           <dialog ref={sheet} aria-label="Your basket">
@@ -881,7 +960,12 @@ export function Genie({
           </dialog>
         </>
       )}
-      <dialog ref={ordersDialog} className="extras orders-modal" aria-label="Recent orders">
+      <dialog
+        onClose={() => setOrdersOpen(false)}
+        ref={ordersDialog}
+        className="extras orders-modal"
+        aria-label="Recent orders"
+      >
         <div className="spread orders-modal-head">
           <div className="choices orders-modal-title">
             <h2>Recent orders</h2>
@@ -950,6 +1034,7 @@ export function Genie({
                     )}
                   </div>
                 </div>
+                {ordersOpen && <OrderEstimate order={o} />}
                 <OrderTrack status={o.status} />
               </article>
             ))}

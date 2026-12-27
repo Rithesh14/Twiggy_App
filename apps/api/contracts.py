@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 type City = Literal["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"]
 type Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+TRAVEL_KMH = 18
 DIETS: tuple[Diet, ...] = ("jain", "veg", "eggetarian", "nonveg")
 TAGS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 ALIASES = {
@@ -82,6 +83,7 @@ class Profile(_BaseProfile):
     address: str = Field(min_length=1, max_length=400)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    use_city_estimate: bool = False
 
     @field_validator("budget", mode="before")
     @classmethod
@@ -96,6 +98,8 @@ class Profile(_BaseProfile):
     def coordinate_pair(self) -> Self:
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("Provide both coordinates or neither")
+        if self.use_city_estimate and self.latitude is not None:
+            raise ValueError("Choose a delivery point or the city estimate")
         return self
 
     @field_validator("address", mode="before")

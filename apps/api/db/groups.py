@@ -10,12 +10,12 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Connection, Engine, func, insert, select, text, update
 
-from ..commerce.cart import Snapshot, review
+from ..commerce.cart import Snapshot, delivery_info, review
 from ..commerce.catalogue import browse
 from ..commerce.policy import inr, limits, open_at
 from ..commerce.wire import Data, Denial
 from ..contracts import DIETS
-from .commerce import receipt, replay
+from .commerce import Clock, lock_kitchen, receipt, replay, require_open
 from .identity import bind_actor, delivery_profile, digest, lock_memberships
 from .schema import dishes, orders, profiles, quotes, restaurants, shared, users
 
@@ -67,9 +67,10 @@ def access(db: Connection, actor: UUID, key: UUID) -> Data | None:
     return dict(row)
 
 
-def snapshot(db: Connection, actor: UUID, g: Data, minute: int) -> Snapshot:
+def snapshot(db: Connection, actor: UUID, g: Data, clock: Clock) -> Snapshot:
     db.execute(text("select pg_advisory_xact_lock_shared(20261221,1)"))
     kitchen = g["restaurant_id"]
+    lock_kitchen(db, kitchen)
     vendor = dict(
         db.execute(select(restaurants).where(restaurants.c.id == kitchen)).mappings().one()
     )
@@ -119,7 +120,7 @@ def snapshot(db: Connection, actor: UUID, g: Data, minute: int) -> Snapshot:
         lines,
         items,
         {kitchen: vendor},
-        minute=minute,
+        minute=clock(),
         shared=True,
         contribution_blocked=blocked,
     )
@@ -146,7 +147,7 @@ def persist(db: Connection, g: Data, s: Snapshot) -> None:
     )
 
 
-def edit(db: Connection, actor: UUID, g: Data, q: Data, minute: int) -> Data:
+def edit(db: Connection, actor: UUID, g: Data, q: Data, clock: Clock) -> Data:
     scoped = q | {"seat": g["members"][str(actor)]["seat"]}
     if prior := replay(db, actor, scoped):
         return prior
@@ -164,15 +165,18 @@ def edit(db: Connection, actor: UUID, g: Data, q: Data, minute: int) -> Data:
         del mine[dish]
     else:
         mine[dish] = q.get("quantity", 1) + (mine.get(dish, 0) if q["operation"] == "add" else 0)
-    s = snapshot(db, actor, g, minute)
+    s = snapshot(db, actor, g, clock)
     cart = display(s)
     if cart["blockers"] and q["operation"] != "remove":
         raise Denial(cart["blockers"][0])
     persist(db, g, s)
-    return receipt(db, actor, scoped, display(s))
+    result = receipt(db, actor, scoped, display(s))
+    if q["operation"] != "remove":
+        require_open(s, g["restaurant_id"], clock)
+    return result
 
 
-def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
+def manage(engine: Engine, actor: UUID, a: Action, clock: Clock) -> Data:
     with engine.begin() as db:
         bind_actor(db, actor)
         uid = str(actor)
@@ -194,6 +198,7 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 .order_by(orders.c.placed_at.desc())
                 .limit(5)
             )
+            minute = clock()
             return {
                 "receipts": [str(oid) for oid in receipts],
                 "restaurants": [
@@ -299,12 +304,12 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                     expires_at=db.execute(select(func.clock_timestamp())).scalar_one()
                     + timedelta(minutes=15),
                 )
-        s = snapshot(db, actor, g, minute)
+        s = snapshot(db, actor, g, clock)
         restaurant = s.restaurants[g["restaurant_id"]]
         if op in {"create", "join"}:
             if s.profile["city"] != restaurant["city"]:
                 raise Denial("CITY_CONFLICT")
-            if not open_at(restaurant, minute):
+            if not open_at(restaurant, s.minute):
                 raise Denial("RESTAURANT_CLOSED")
         if op == "inspect":
             rules = limits(s.profile, s.cart, {})
@@ -316,7 +321,7 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 "count": len(g["members"]),
                 "already_member": already,
                 "city_mismatch": s.profile["city"] != restaurant["city"],
-                "is_open": open_at(restaurant, minute),
+                "is_open": open_at(restaurant, s.minute),
                 **({"cart_id": str(g["cart_id"])} if already else {}),
             }
         if op == "join" and s.lines and (blockers := display(s)["blockers"]):
@@ -368,6 +373,10 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
         remaining = effective_limit - sum(
             s.item(k)["price_paise"] * n for k, n in mine["lines"].items()
         )
+        s.minute = clock()
+        if op in {"join", "create"} and not open_at(restaurant, s.minute):
+            raise Denial("RESTAURANT_CLOSED")
+        cart = display(s)
         menu = []
         if s.profile["city"] == restaurant["city"]:
             menu = [
@@ -376,12 +385,17 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 if s.item(d["dish_id"])["price_paise"] <= remaining
             ]
         return dict(
+            **(
+                {"delivery": delivery_info(s, g["restaurant_id"], cart)}
+                if is_owner and s.lines
+                else {}
+            ),
             cart_id=str(g["cart_id"]),
             restaurant=restaurant["name"],
             owner=is_owner,
             mine=mine["lines"],
             count=len(g["members"]),
-            review_active=review_active,
+            review_active=review_active and cart["can_preview"],
             seat=mine["seat"],
             member_name=names.get(uid, ""),
             limit=mine["limit"] // 100,
@@ -394,7 +408,7 @@ def manage(engine: Engine, actor: UUID, a: Action, minute: int) -> Data:
                 if is_owner
                 else []
             ),
-            cart=display(s),
+            cart=cart,
             menu=menu,
             city_mismatch=s.profile["city"] != restaurant["city"],
             invite=code,

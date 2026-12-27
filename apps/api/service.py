@@ -1,14 +1,14 @@
 """Own a single transaction per operation regardless of transport."""
 
-from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import Engine, select, text
 
-from .commerce.cart import review
+from .availability import minute_ist
+from .commerce.cart import delivery_info, review
 from .commerce.catalogue import browse
-from .commerce.policy import limits, open_at
-from .commerce.wire import Data, Denial, checked, validate
+from .commerce.policy import limits, next_opening, open_at
+from .commerce.wire import CityClosed, Data, Denial, checked, validate
 from .db import groups
 from .db.commerce import edit, load, lock_request
 from .db.identity import bind_actor
@@ -24,13 +24,17 @@ class Commerce:
         self.clock = clock
 
     def minute(self) -> int:
-        if self.clock:
-            return int(self.clock[:2]) * 60 + int(self.clock[-2:])
-        now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        return now.hour * 60 + now.minute
+        return minute_ist(self.clock)
 
     def run(
-        self, actor: UUID, name: str, raw: object, *, mcp: bool = False, grant: Grant | None = None
+        self,
+        actor: UUID,
+        name: str,
+        raw: object,
+        *,
+        mcp: bool = False,
+        grant: Grant | None = None,
+        metadata: Data | None = None,
     ) -> Data:
         q = validate(name, raw, mcp=mcp)
         with self.engine.begin() as db:
@@ -59,10 +63,10 @@ class Commerce:
                     ):
                         raise Denial("NOT_FOUND")
                     if name == "add_to_cart":
-                        return checked(name, groups.edit(db, actor, group, q, self.minute()))
+                        return checked(name, groups.edit(db, actor, group, q, self.minute))
                     if name == "preview_order" and "expected_version" not in q:
                         raise Denial("CART_CHANGED")
-                    s = groups.snapshot(db, actor, group, self.minute())
+                    s = groups.snapshot(db, actor, group, self.minute)
                 else:
                     s = load(db, actor, name, q)
                 s.minute = self.minute()
@@ -79,7 +83,9 @@ class Commerce:
                             for r in s.restaurants.values()
                         )
                     ):
-                        raise Denial("RESTAURANT_CLOSED")
+                        raise CityClosed(
+                            next_opening(s.restaurants.values(), s.profile["city"], s.minute)
+                        )
                 elif name == "view_cart":
                     result = {"ok": True, "cart": review(s, s.lines, limits(s.profile, s.cart, {}))}
                 elif name == "add_to_cart":
@@ -90,13 +96,20 @@ class Commerce:
                         field = "spice_level" if mode == "milder" else "price_paise"
                         if s.item(q["dish_id"])[field] >= s.item(old)[field]:
                             raise Denial("ITEM_UNAVAILABLE")
-                    result = edit(db, actor, s, q)
+                    result = edit(db, actor, s, q, self.minute)
                 elif name == "preview_order":
-                    result = preview(db, actor, s, q, grant.challenge if grant else None)
+                    result = preview(
+                        db, actor, s, q, self.minute, grant.challenge if grant else None
+                    )
                 elif name == "place_order":
-                    result = place(db, actor, s, q, grant.challenge if grant else None)
+                    result = place(db, actor, s, q, self.minute, grant.challenge if grant else None)
                 else:
                     raise Denial("FEATURE_UNAVAILABLE")
+                if grant and metadata is not None and isinstance(result, dict):
+                    if name == "get_menu":
+                        metadata["twiggy/delivery"] = delivery_info(s, q["restaurant_id"])
+                    elif (cart := result.get("cart")) and cart.get("restaurant_id"):
+                        metadata["twiggy/delivery"] = delivery_info(s, cart["restaurant_id"], cart)
             if not isinstance(result, Denial):
                 return checked(name, result)
         # Only invalidated previews and due transitions must persist on denial.

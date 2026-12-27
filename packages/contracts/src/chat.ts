@@ -11,6 +11,14 @@ export const itemSchema = z.object({
   quantity: z.int().min(1).max(99),
   line_total: money,
 });
+const deliverySchema = z.object({
+  is_open: z.boolean(),
+  availability: label,
+  prep_minutes: count.optional(),
+  travel_minutes: count.optional(),
+  distance_km: z.number().nonnegative().optional(),
+  location_source: z.enum(["city_median", "address"]).optional(),
+});
 export const cartSchema = z.object({
   version: count,
   items: z.array(itemSchema),
@@ -36,6 +44,11 @@ export const optionSchema = z.object({
   name: label,
   price: money,
   eta_minutes: count,
+  prep_minutes: count.nullable().optional(),
+  travel_minutes: count.optional(),
+  basket_prep_minutes: count.optional(),
+  distance_km: z.number().nonnegative().nullable().optional(),
+  availability: label.optional(),
   spice_level: count.max(5),
   restaurant: label.optional(),
   veg_type: label,
@@ -55,6 +68,12 @@ export const traceSchema = z.object({
 export const chatSchema = z
   .object({
     search_mode: z.enum(["google", "local"]),
+    clock: z
+      .object({
+        fixed: z.boolean(),
+        time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+      })
+      .optional(),
     reply_source: z.enum(["gemini", "local"]).optional(),
     fallback_reason: z.string().max(40).optional(),
     revision: count,
@@ -67,6 +86,7 @@ export const chatSchema = z
       .optional(),
     suggestions: z.boolean().optional(),
     cart: cartSchema,
+    delivery: deliverySchema.optional(),
     options: z.array(optionSchema).max(4).optional(),
     has_more: z.boolean().optional(),
     card: z

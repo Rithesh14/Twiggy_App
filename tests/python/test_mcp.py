@@ -38,6 +38,7 @@ def call(c: httpx.Client, auth: str, name: str, **args: Any) -> dict[str, Any]:
     reply = send(c, auth, name, args)
     assert reply.status_code == 200
     body = reply.json()["result"]
+    assert "twiggy/delivery" not in (body.get("_meta") or {})
     data = body["structuredContent"]
     assert json.loads(body["content"][0]["text"]) == data
     assert body.get("isError", False) is not data["ok"]

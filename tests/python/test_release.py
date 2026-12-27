@@ -167,6 +167,7 @@ with TestClient(create_app(),base_url="http://127.0.0.1") as c:
     assert "frame-ancestors 'none'" in html.headers['content-security-policy']
     assert "script-src 'self'" in html.headers['content-security-policy']
     assert "microphone=(self)" in html.headers['permissions-policy']
+    assert "geolocation=(self)" in html.headers['permissions-policy']
     assert 'rel="icon"' in html.text and "data:image/svg+xml" in html.text
     assert c.get("/favicon.ico").status_code==204
     js=c.get("/assets/index-abcd1234.js")

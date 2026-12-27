@@ -60,6 +60,7 @@ def ready(engine: Engine) -> bool:
             and not has_table_privilege('twiggy.restaurant_descriptions','SELECT')
             and has_function_privilege('twiggy.touch_order(uuid,boolean)','EXECUTE')
             and has_function_privilege('twiggy.lock_checkout_items()','EXECUTE')
+            and has_function_privilege('twiggy.lock_kitchen(text)','EXECUTE')
             and (select count(*)=120 and count(distinct city)=6 and bool_and(items=25)
                  from (select r.id,r.city,count(d.id) items from twiggy.restaurants r
                  left join twiggy.dishes d on d.restaurant_id=r.id group by r.id,r.city) inventory)

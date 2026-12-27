@@ -13,13 +13,14 @@ from starlette.concurrency import run_in_threadpool as run
 
 from .accounts import Limits, read_json
 from .auth import Denied
+from .availability import minute_ist
 from .config import Settings
 from .db.identity import IdentityStore
 from .db.threads import Threads
 from .delegation import Delegations
 from .genie.agent import run_agent
 from .genie.client import Data, Offline, Tools
-from .genie.controller import Controller, Reply, Turn, present, require
+from .genie.controller import Controller, Reply, Turn, closed_menu, present, require
 from .genie.hinglish import SIGNAL, localize
 from .genie.language import Google
 
@@ -82,7 +83,7 @@ def register_chat(
             if current["revision"] != state["revision"]:
                 raise Denied(409, "REFRESH_CHAT")
             return {
-                **present(state, cart),
+                **present(state, cart, settings.twiggy_clock_ist),
                 "cursor": cursor,
                 "search_mode": "google" if google else "local",
             }
@@ -132,7 +133,20 @@ def register_chat(
             await run(repo.save, actor, turn.turn_id, state, False)
 
         order_statuses = await run(repo.order_statuses, actor)
+        # Reconcile only known receipts against committed owner events. Reserving
+        # track_order for explicit tracking avoids duplicate calls in a single turn.
+        for key, order in state.get("orders", {}).items():
+            latest = order_statuses.get(key)
+            if latest and latest != order["status"]:
+                order["status"] = latest
+                order.pop("updated_at", None)
+                if latest in {"DELIVERED", "CANCELLED"}:
+                    order["eta_minutes"] = 0 if latest == "DELIVERED" else None
+                if state.get("order") and state["order"].get("order_id") == key:
+                    state["order"] = order
         controller = Controller(tools, state, turn, save, google, order_statuses=order_statuses)
+        if closed_menu(state, minute_ist(settings.twiggy_clock_ist)):
+            state.update(options=[], pool=[], has_more=False)
 
         async def process() -> None:
             try:
@@ -183,7 +197,7 @@ def register_chat(
                     {
                         "type": "final",
                         "state": {
-                            **present(state, controller.cart),
+                            **present(state, controller.cart, settings.twiggy_clock_ist),
                             "search_mode": "google" if google else "local",
                         },
                     }

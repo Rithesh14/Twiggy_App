@@ -1,6 +1,7 @@
 """A locked snapshot and its writes share one actor-scoped PostgreSQL transaction."""
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any, cast
@@ -9,10 +10,21 @@ from uuid import UUID
 from sqlalchemy import Connection, delete, insert, select, text, update
 
 from ..commerce.cart import Snapshot, propose
-from ..commerce.policy import Restrictions
+from ..commerce.policy import Restrictions, open_at
 from ..commerce.wire import Data, Denial
 from .identity import bind_actor, delivery_profile, digest
 from .schema import cart_lines, cart_receipts, carts, dishes, profiles, restaurants
+
+type Clock = Callable[[], int]
+
+
+def require_open(s: Snapshot, restaurant: str, clock: Clock) -> None:
+    if not open_at(s.restaurants[restaurant], clock()):
+        raise Denial("RESTAURANT_CLOSED")
+
+
+def lock_kitchen(db: Connection, restaurant: str) -> None:
+    db.execute(text("select twiggy.lock_kitchen(:id)"), {"id": restaurant})
 
 
 def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
@@ -25,13 +37,20 @@ def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
     db.execute(text("select pg_advisory_xact_lock_shared(20261221,1)"))
     profile_query = select(profiles).where(profiles.c.user_id == actor)
     checkout = name in {"preview_order", "place_order"}
-    if checkout:
+    editing = name == "add_to_cart" and q["operation"] != "remove"
+    if checkout or editing:
         profile_query = profile_query.with_for_update(read=True)
     profile = db.execute(profile_query).mappings().one_or_none()
     if profile is None:
         raise Denial("PROFILE_REQUIRED")
     if checkout:
         db.execute(text("select twiggy.lock_checkout_items()"))
+    target = None
+    if editing:
+        target = db.scalar(select(dishes.c.restaurant_id).where(dishes.c.id == q["dish_id"]))
+        if target is None:
+            raise Denial("ITEM_UNAVAILABLE")
+        lock_kitchen(db, target)
     lines = [
         dict(row)
         for row in db.execute(
@@ -55,6 +74,8 @@ def load(db: Connection, actor: UUID, name: str, q: Data) -> Snapshot:
         vendors[row[restaurants.c.id]] = {k.name: row[k] for k in restaurants.c}
         if row[dishes.c.id] is not None:
             items[row[dishes.c.id]] = {k.name: row[k] for k in dishes.c}
+    if editing and items.get(q["dish_id"], {}).get("restaurant_id") != target:
+        raise Denial("ITEM_UNAVAILABLE")
     return Snapshot(cart, delivery_profile(db, dict(profile)), lines, items, vendors)
 
 
@@ -136,9 +157,13 @@ def receipt(db: Connection, actor: UUID, q: Data, cart: Data) -> Data:
     return {"ok": True, "cart": cart}
 
 
-def edit(db: Connection, actor: UUID, s: Snapshot, q: Data) -> Data:
+def edit(db: Connection, actor: UUID, s: Snapshot, q: Data, clock: Clock) -> Data:
     if prior := replay(db, actor, q):
         return prior
+    s.minute = clock()
     change = propose(s, q)
     save(db, actor, s, change.lines, change.rules)
-    return receipt(db, actor, q, change.cart)
+    result = receipt(db, actor, q, change.cart)
+    if q["operation"] != "remove":
+        require_open(s, change.cart["restaurant_id"], clock)
+    return result

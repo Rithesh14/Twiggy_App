@@ -1,11 +1,13 @@
 """Pure pricing, food safety and availability rules. Monetary arithmetic uses paise."""
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
 
-from ..contracts import DIETS, TAGS
+from ..availability import Hours, label, schedule
+from ..contracts import DIETS, TAGS, TRAVEL_KMH
 from .wire import Data, Denial
 
 
@@ -17,17 +19,25 @@ def inr(n: int) -> int | float:
     return n // 100 if n % 100 == 0 else n / 100
 
 
+def _hours(restaurant: Data) -> Hours | None:
+    raw = restaurant.get("open_hours")
+    if restaurant.get("is_open") is not True or not isinstance(raw, str):
+        return None
+    return schedule(raw)
+
+
 def open_at(restaurant: Data, minute: int = 19 * 60) -> bool:
     if type(minute) is not int or not 0 <= minute < 1440:
         raise Denial("BAD_CLOCK")
 
-    def read(hhmm: str) -> int:
-        return int(hhmm[:2]) * 60 + int(hhmm[3:])
+    window = _hours(restaurant)
+    return window is not None and window.contains(minute)
 
-    start, end = map(read, restaurant["open_hours"].split("-"))
-    return restaurant["is_open"] is True and (
-        start <= minute < end if start < end else minute >= start or minute < end
-    )
+
+def next_opening(restaurants: Iterable[Data], city: str, minute: int) -> str | None:
+    starts = (window.start for r in restaurants if r["city"] == city and (window := _hours(r)))
+    start = min(starts, key=lambda t: (t - minute) % 1440, default=None)
+    return label(start, tomorrow=start < minute) if start is not None else None
 
 
 def distance(a: Data, b: Data) -> float:
@@ -46,6 +56,31 @@ def distance(a: Data, b: Data) -> float:
         * math.sin(dx / 2) ** 2
     )
     return 12742 * math.asin(math.sqrt(min(1, h)))
+
+
+@dataclass(frozen=True)
+class DeliveryEstimate:
+    distance_km: float
+    prep_minutes: int
+    travel_minutes: int
+    location_source: str
+
+    @property
+    def eta_minutes(self) -> int:
+        return self.prep_minutes + self.travel_minutes
+
+
+def estimate_delivery(
+    restaurant: Data, profile: Data, preparation: Iterable[int]
+) -> DeliveryEstimate:
+    """One kitchen prepares in parallel. Round travel once, before adding prep."""
+    km = distance(restaurant, profile)
+    return DeliveryEstimate(
+        distance_km=km,
+        prep_minutes=max(preparation),
+        travel_minutes=math.ceil(km * 60 / TRAVEL_KMH),
+        location_source=profile.get("location_source", "unknown"),
+    )
 
 
 def valid_tags(tags: Any) -> bool:

@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 
 def test_python_stack_initialized(owner: Engine):
     with owner.connect() as db:
-        assert db.scalar(text("select version_num from twiggy_alembic_version")) == "user_names"
+        assert db.scalar(text("select version_num from twiggy_alembic_version")) == "checkout_locks"
         assert db.scalar(text("select count(*) from twiggy.restaurants")) == 120
         assert db.scalar(text("select count(distinct city) from twiggy.restaurants")) == 6
 
@@ -140,7 +140,7 @@ def test_new_database_and_partial_install(monkeypatch: pytest.MonkeyPatch):
                 assert db.scalar(text("select 'twiggy.users'::regclass::oid")) == original
                 assert (
                     db.scalar(text("select version_num from twiggy_alembic_version"))
-                    == "user_names"
+                    == "checkout_locks"
                 )
         finally:
             engine.dispose()

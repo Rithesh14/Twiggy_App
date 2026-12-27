@@ -268,7 +268,7 @@ class IdentityStore:
                 .mappings()
                 .one()
             )
-            fields = data.model_dump(exclude={"budget"}) | {
+            fields = data.model_dump(exclude={"budget", "use_city_estimate"}) | {
                 "budget_paise": data.paise,
                 "location_source": "address",
             }
@@ -276,7 +276,7 @@ class IdentityStore:
             # uses a city estimate when the customer hasn't supplied a point.
             previous = _profile(conn, actor)
             if data.latitude is None:
-                point = previous.data if previous else None
+                point = previous.data if previous and not data.use_city_estimate else None
                 if not point or point["city"] != data.city or point["address"] != data.address:
                     point = _city_point(conn, data.city)
                 if point is None:

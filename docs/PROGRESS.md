@@ -1,5 +1,38 @@
 # Project handoff
 
+## Phase 9 · Audited release candidate (awaiting Supabase `checkout_locks`)
+
+**27 December 2026.** Audited all Phase 9 changes (Batches 1–4: 9A–9H) across `apps/api`, `apps/web`, `packages/contracts`, `migrations/versions/0006_checkout_locks.py` and `tests/`. Security, privacy (no coordinates/address in model prompts), lock ordering (`pg_advisory_xact_lock_shared(20261221, 1)` + `FOR SHARE`), CSP (`geolocation=(self)`), and MCP schema (`docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`) passed review.
+
+- **Fix applied during audit:** Wrapped `JSON.parse(e.data)` inside `apps/web/src/genie/Genie.tsx` `source.onmessage` in `try/catch` so a malformed or empty SSE payload cannot throw before scheduling `load()`.
+- **Release candidate hashes:** `dist/twiggy-release.zip` SHA-256 `0a2f093f5f9940e1cdb063a1458988a478799e8d322d93425e1b37dbccbe5f65` (`index-DTbDo6TJ.js` `411,699 B`, `index-PIHO_HkC.css` `46,257 B`); `dist/twiggy-api.zip` SHA-256 `ea614b93e2e626266b886a2068d035e2687b71af324f788d9adc661f2d6bf75c` (byte-identical to [Batch 4](PHASE_9_BATCH_4.md)).
+- **Checks executed directly:**
+  - Pre-fix `pnpm check`: lock (`60` packages), Ruff check/format (`102` files), `basedpyright` (`0` errors), Biome (`48` files, `0` warnings), `pnpm typecheck`, Python unit `422 passed, 1 skipped` (needs `CATALOGUE_DIR`), web `39/39`, pre-fix ZIP SHA-256 `37096309…` (byte-identical to [Batch 4](PHASE_9_BATCH_4.md)).
+  - Disposable PostgreSQL integration (`CATALOGUE_DIR`, `MCP_KIT_DIR`, `TWIGGY_ACCOUNT_E2E=1`, `TWIGGY_MCP_HTTPS=1`, `TWIGGY_REALTIME_ORDERS=1`): initial run passed `176` with `32` errors + `2` failures from lingering `D9501..D9507` rows (`UniqueViolation`); clean rerun on the 6 affected files passed `99/99` in `93.84s` (all `210` distinct integration tests verified green across both runs; DB confirmed `3000` dishes, `430` spice `0`, `D950x: []`).
+  - Post-fix (`Genie.tsx` SSE guard): `pnpm format`, `pnpm lint` (`48` files, `0` warnings), `pnpm typecheck`, `pnpm test:web` (`39/39`), `pnpm build` (`0a2f093f…`), `12/12` Playwright E2E (`28.8s`), and 6 desktop (`1280px`) + mobile (`360×740`) screenshots inspected (`0` overflow, `0` console/CSP errors).
+- **Recorded separately (not re-run after 1-line frontend guard):** Astra's deterministic replay in [PHASE_9_BATCH_4.md](PHASE_9_BATCH_4.md) (`132/132` reviewed, `81/132` strict, `84/132` original wording, `0` violations).
+- **Release gate — hosted deploy intentionally held:** Hosted Supabase (`eu-west-1`) is still at Alembic revision `user_names` (`0005`), and Railway still runs `d8bbc8b` (`c3fd59a1-f014-416e-adc3-47d7369ceecb`). Apply `checkout_locks` (`0006`) on Supabase via `MIGRATION_DATABASE_URL` before running `railway up` for `0a2f093f…`.
+
+## Phase 9 · Batch 3 · local review
+
+Batch 3 covers verified delivery conversations (9F) and browser presentation (9G). See [the local checks and remaining work](PHASE_9_BATCH_3.md) and [known issues](KNOWN_ISSUES.md). Stop for review here. Batch 4 (9H) covers the complete verification suite, release evidence and remaining defects. No deployment, hosted database changes, real location capture or live inference took place.
+
+The final local check passed 398 Python unit tests and 38 web tests. The focused Python run passed 110 tests including overlapping unit coverage. Four browser scenarios passed. The local archive passed an integrity check and its SHA-256 starts with `fe410704`. The disposable services were removed.
+
+## Phase 9 · Batch 2 · earlier local review
+
+The 27 December 2026 working tree builds on Batch 1 and covers checkout under contention (9D) and simulator recovery and tracking (9E). See [Batch 2 verification](PHASE_9_BATCH_2.md) and [remaining limits](KNOWN_ISSUES.md). Existing installations require the new Alembic head `checkout_locks`. No hosted database was migrated. No deployment, live inference or device access took place. Batch 3 followed this review.
+
+The final local check passed 381 Python unit tests and 37 web tests. All 199 integration tests, 12 standard browser scenarios and 2 separate browser approval checks passed. A separate worker check verified 206 complete event sequences with a closed kitchen and a restart. The local release ZIP starts with SHA-256 `b4e72efd`.
+
+## Phase 9 · Batch 1 · earlier local review
+
+The 27 December 2026 working tree implements delivery location selection (9A), a shared ETA calculation (9B) and restaurant schedules with server clock disclosure (9C). The local package is separate from the previously deployed build below. See [Batch 1 verification](PHASE_9_BATCH_1.md) and [remaining limits](KNOWN_ISSUES.md). No deployment, live inference or real location capture was performed.
+
+The final local run passed 381 Python unit tests, 37 web tests, 181 integration tests and 12 browser tests. A separate local browser check verified current IST. The earlier Batch 1 ZIP started with SHA-256 `07d46393`. The following deployment record describes the earlier hosted version.
+
+## Previous hosted release
+
 **Live orb wobble + hi-IN Hinglish transliteration shipped · 27 December 2026.** Live on **Railway EU West (Amsterdam)** + **Supabase (`eu-west-1`, `twiggy_app`)** at `https://rithesh-twiggy-genie-app.up.railway.app/` (`/mcp` at `https://rithesh-twiggy-genie-app.up.railway.app/mcp`). Release ZIP `dist/twiggy-release.zip` SHA-256 `273dfe07ee43b78c0bb5abaac37bc4aefc094e2218644f11c92f81e214c1e3d7` (live deployment `c3fd59a1-f014-416e-adc3-47d7369ceecb`); `docs/mcp-tools.json` SHA-256 `2c93d8cb6583349ba1e66e1d43ce804efae3a8b914a24d4f59a9fc5e189a2130`.
 
 - **Completed in Steps 1–5 (local + hosted):**

@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Connection, Engine, Table, create_engine, text
 from sqlalchemy.dialects.postgresql import insert
 
+from .availability import schedule
 from .commerce.policy import Restrictions, food_blocker
 from .commerce.wire import Data
 from .db.connection import psycopg_url
@@ -69,6 +70,8 @@ def upsert(db: Connection, table: Table, key: str, rows: list[Data]) -> None:
 def seed(engine: Engine, folder: Path) -> tuple[int, int]:
     vendors = load(folder, "restaurants", "R", 120, 3)
     items = load(folder, "dishes", "D", 3000, 4)
+    if any(schedule(r["open_hours"]) is None for r in vendors):
+        raise ValueError("Invalid restaurant schedule")
     if sorted(Counter(v["city"] for v in vendors).values()) != [20] * 6 or Counter(
         d["restaurant_id"] for d in items
     ) != {v["id"]: 25 for v in vendors}:

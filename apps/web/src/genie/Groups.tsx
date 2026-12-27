@@ -1,6 +1,8 @@
+import { DeliveryDetails } from "./DeliveryDetails.tsx";
+import { OrderEstimate } from "./OrderEstimate.tsx";
 import { groupRequest, sameReview, type Payload } from "./groupApi.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Cart, type Chat, type Order, human, money } from "./chat.ts";
+import { basketEta, type Cart, type Chat, type Order, human, money } from "./chat.ts";
 
 type Listing = {
   receipts: string[];
@@ -19,6 +21,7 @@ type Invitation = {
 };
 type Member = { seat: string; name: string };
 type Room = {
+  delivery?: Chat["delivery"];
   cart_id: string;
   restaurant: string;
   owner: boolean;
@@ -123,8 +126,10 @@ export function Groups({ invite }: { invite: string | undefined }) {
     },
     [quote],
   );
+  const orderId = order?.order_id;
+  const terminal = order?.status === "CANCELLED" || order?.status === "DELIVERED";
   useEffect(() => {
-    if (order) return;
+    if (terminal) return;
     let polling = false;
     let disposed = false;
     async function load() {
@@ -137,7 +142,13 @@ export function Groups({ invite }: { invite: string | undefined }) {
       polling = true;
       const id = ++sequence.current;
       try {
-        if (key) {
+        if (orderId) {
+          const result = await groupRequest<{ order: Order }>(
+            { order_id: orderId },
+            "orders/track",
+          );
+          if (id === sequence.current) setOrder(result.order);
+        } else if (key) {
           const next = await groupRequest<Room | { order_id: string }>({
             action: "read",
             cart_id: key,
@@ -171,6 +182,7 @@ export function Groups({ invite }: { invite: string | undefined }) {
           ) {
             setQuote(undefined);
             setInfo(undefined);
+            setOrder(undefined);
             setListing(undefined);
             setRoom(undefined);
             setNotice("Group unavailable. Check your invitation or access.");
@@ -191,17 +203,19 @@ export function Groups({ invite }: { invite: string | undefined }) {
     }
     void load();
     window.addEventListener("twiggy-groups", load);
+    if (orderId) window.addEventListener("twiggy-orders", load);
     window.addEventListener("focus", load);
     // Recheck time-based changes and recover missed stream notifications.
     const timer = setInterval(load, 12000);
     return () => {
       disposed = true;
       window.removeEventListener("twiggy-groups", load);
+      window.removeEventListener("twiggy-orders", load);
       window.removeEventListener("focus", load);
       sequence.current++;
       clearInterval(timer);
     };
-  }, [key, order, invite, accept, reviewId]);
+  }, [key, orderId, terminal, invite, accept, reviewId]);
 
   async function run(fn: () => Promise<void>) {
     if (busy.current) return;
@@ -216,35 +230,39 @@ export function Groups({ invite }: { invite: string | undefined }) {
       pending.current = true;
       const code = e instanceof Error ? e.message : "";
       setNotice(
-        code === "ITEM_UNAVAILABLE"
-          ? itemUnavailable
-          : code === "ACCESS_LOST"
-            ? "Group unavailable. Check your invitation or access."
-            : code === "ALREADY_MEMBER"
-              ? "You’re already in this group. Open it from Group order."
-              : code === "GROUP_FULL"
-                ? "This group is full (8 of 8 members)."
-                : code === "CITY_CONFLICT"
-                  ? "This group is for a different city than your profile. Update your city in Edit profile to join."
-                  : code === "RESTAURANT_CLOSED"
-                    ? "This kitchen is currently closed."
-                    : code === "ALLERGEN_CONFLICT"
-                      ? "The group basket contains an excluded allergen. Ask the owner to update it before joining."
-                      : code === "SAFETY_UNKNOWN"
-                        ? "Food labels could not be verified. Check the basket before trying again."
-                        : code === "DIET_CONFLICT"
-                          ? "The basket conflicts with shared restrictions. Ask the owner to update it before joining."
-                          : code === "BUDGET_EXCEEDED"
-                            ? "A spending limit would be exceeded."
-                            : code === "ETA_EXCEEDED"
-                              ? "Delivery time exceeds the active limit."
-                              : code === "PROFILE_REQUIRED"
-                                ? "Save your delivery profile before using group orders."
-                                : code === "CART_CHANGED"
-                                  ? "Someone edited this group. Check the latest basket."
-                                  : code === "INVALID_REQUEST"
-                                    ? "Check your contribution limit and agreement box, then try again."
-                                    : "Could not verify this action. Check your group before trying again.",
+        code === "TOO_LATE_TO_CANCEL"
+          ? "Preparation has started. This order can no longer be cancelled."
+          : code === "QUOTE_STALE" || code === "CONFIRMATION_EXPIRED"
+            ? "Your review is out of date. Check the basket before reviewing again."
+            : code === "ITEM_UNAVAILABLE"
+              ? itemUnavailable
+              : code === "ACCESS_LOST"
+                ? "Group unavailable. Check your invitation or access."
+                : code === "ALREADY_MEMBER"
+                  ? "You’re already in this group. Open it from Group order."
+                  : code === "GROUP_FULL"
+                    ? "This group is full (8 of 8 members)."
+                    : code === "CITY_CONFLICT"
+                      ? "This group is for a different city than your profile. Update your city in Edit profile to join."
+                      : code === "RESTAURANT_CLOSED"
+                        ? "This kitchen is currently closed."
+                        : code === "ALLERGEN_CONFLICT"
+                          ? "The group basket contains an excluded allergen. Ask the owner to update it before joining."
+                          : code === "SAFETY_UNKNOWN"
+                            ? "Food labels could not be verified. Check the basket before trying again."
+                            : code === "DIET_CONFLICT"
+                              ? "The basket conflicts with shared restrictions. Ask the owner to update it before joining."
+                              : code === "BUDGET_EXCEEDED"
+                                ? "A spending limit would be exceeded."
+                                : code === "ETA_EXCEEDED"
+                                  ? "Delivery time exceeds the active limit."
+                                  : code === "PROFILE_REQUIRED"
+                                    ? "Save your delivery profile before using group orders."
+                                    : code === "CART_CHANGED"
+                                      ? "Someone edited this group. Check the latest basket."
+                                      : code === "INVALID_REQUEST"
+                                        ? "Check your contribution limit and agreement box, then try again."
+                                        : "Could not verify this action. Check your group before trying again.",
       );
     } finally {
       busy.current = false;
@@ -329,9 +347,10 @@ export function Groups({ invite }: { invite: string | undefined }) {
             {order.status === "CANCELLED" ? "Group order cancelled" : "Group order placed"} ·{" "}
             {money(order.total)}
           </h3>
-          <p>
+          <p aria-live="polite">
             {order.order_id} · {human(order.status)}
           </p>
+          <OrderEstimate key={order.order_id} order={order} />
           <div className="choices">
             {["track", ...(["PLACED", "ACCEPTED"].includes(order.status) ? ["cancel"] : [])].map(
               (action) => (
@@ -479,10 +498,10 @@ export function Groups({ invite }: { invite: string | undefined }) {
             ))}
             <h3>Group total {money(cart.total)}</h3>
             <p>
-              Fees {money(cart.fees)} ·{" "}
-              {cart.eta_minutes !== null ? `${cart.eta_minutes} min` : "Choose a dish"} ·{" "}
+              Fees {money(cart.fees)} · {basketEta(cart) ?? "Choose a dish"} ·{" "}
               {rules.max_total == null ? "No group cap" : `Group cap ${money(rules.max_total)}`}
             </p>
+            {room.owner && room.delivery && <DeliveryDetails cart={cart} details={room.delivery} />}
             {cart.items.length > 0 &&
               cart.blockers.map((b) => (
                 <p className="warn" key={b}>

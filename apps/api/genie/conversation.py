@@ -2,6 +2,24 @@
 
 import re
 
+_DURATION = re.compile(r"\b(\d+)\s*(h(?:ou)?rs?|h|min(?:ute)?s?|m)\b")
+
+
+def normalize_durations(text: str) -> str:
+    """Keep time units explicit so an hour limit cannot become a price ceiling."""
+    text = re.sub(r"\bhalf (?:an |a )?hour\b", "30 minutes", text)
+    text = re.sub(r"\b(?:an|one) hour\b", "60 minutes", text)
+
+    def minutes(m: re.Match[str]) -> str:
+        amount = int(m[1]) * (60 if m[2].startswith("h") else 1)
+        return f"{amount} minutes"
+
+    return _DURATION.sub(minutes, text)
+
+
+def has_duration(text: str) -> bool:
+    return bool(_DURATION.search(normalize_durations(text.lower())))
+
 
 def discovery(value: str) -> str:
     """Convert a question into search language, retaining any stated conditions."""

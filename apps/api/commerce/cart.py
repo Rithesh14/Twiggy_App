@@ -1,9 +1,9 @@
 """Review a cart or simulate one atomic change without mutating the loaded snapshot."""
 
-import math
 from dataclasses import dataclass
 
-from .policy import Restrictions, distance, food_blocker, inr, limits, open_at
+from ..availability import schedule
+from .policy import Restrictions, estimate_delivery, food_blocker, inr, limits, open_at
 from .wire import Data, Denial
 
 
@@ -25,17 +25,46 @@ class Snapshot:
         return self.dishes[key]
 
 
+def delivery_info(s: Snapshot, kitchen: str, cart: Data | None = None) -> Data:
+    """Display-only facts from this operation's snapshot. No address or coordinates."""
+    vendor = s.restaurants[kitchen]
+    if vendor["city"] != s.profile["city"]:
+        return {}
+    hours = schedule(vendor["open_hours"]) if vendor["is_open"] else None
+    info: Data = {
+        "is_open": open_at(vendor, s.minute),
+        "availability": hours.status(s.minute) if hours else "Closed",
+    }
+    if hours:
+        info["open_hours"] = vendor["open_hours"]
+    if not info["is_open"]:
+        return info
+    prep = [s.item(item["dish_id"])["prep_minutes"] for item in cart["items"]] if cart else [0]
+    estimate = estimate_delivery(vendor, s.profile, prep)
+    info.update(
+        distance_km=round(estimate.distance_km, 3),
+        travel_minutes=estimate.travel_minutes,
+        location_source=estimate.location_source,
+    )
+    if cart and estimate.eta_minutes == cart["eta_minutes"]:
+        info["prep_minutes"] = estimate.prep_minutes
+    return info
+
+
 def review(s: Snapshot, lines: list[Data], rules: Restrictions, *, edited: bool = False) -> Data:
     blockers: list[str] = []
     vendor = s.item(lines[0]["dish_id"])["restaurant_id"] if lines else None
-    travel = prep = total = 0
+    total = 0
+    eta = None
     if vendor:
         r = s.restaurants[vendor]
         if r["city"] != s.profile["city"]:
             blockers.append("CITY_CONFLICT")
         if not open_at(r, s.minute):
             blockers.append("RESTAURANT_CLOSED")
-        travel = math.ceil(distance(r, s.profile) * 60 / 18)
+        eta = estimate_delivery(
+            r, s.profile, (s.item(line["dish_id"])["prep_minutes"] for line in lines)
+        ).eta_minutes
     else:
         blockers.append("EMPTY")
     items: list[Data] = []
@@ -53,7 +82,6 @@ def review(s: Snapshot, lines: list[Data], rules: Restrictions, *, edited: bool 
             raise Denial("QUANTITY_INVALID")
         cost = d["price_paise"] * n
         total += cost
-        prep = max(prep, d["prep_minutes"])
         items.append(
             {
                 "dish_id": d["id"],
@@ -63,7 +91,6 @@ def review(s: Snapshot, lines: list[Data], rules: Restrictions, *, edited: bool 
                 "line_total": inr(cost),
             }
         )
-    eta = prep + travel if lines else None
     if (rules.cap_paise is not None and total > rules.cap_paise) or s.contribution_blocked:
         blockers.append("BUDGET_EXCEEDED")
     if eta is not None and rules.eta_limit is not None and eta > rules.eta_limit:

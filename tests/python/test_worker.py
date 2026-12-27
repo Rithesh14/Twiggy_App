@@ -2,6 +2,7 @@
 
 import sys
 import time
+from contextlib import ExitStack
 from uuid import uuid4
 
 import pytest
@@ -28,7 +29,21 @@ def test_worker_catches_up_when_api_restarts(owner: Engine):
             ids,
         )
     try:
-        with serve([sys.executable, "-m", "apps.api"]):
+        # Two independent API workers must not duplicate any overdue transition.
+        with ExitStack() as servers:
+            with owner.begin() as locked:
+                locked.execute(text("select id from twiggy.orders where id=:order for update"), ids)
+                for _ in range(2):
+                    servers.enter_context(
+                        serve(
+                            [sys.executable, "-m", "apps.api"],
+                            extra_env={"TWIGGY_CLOCK_IST": "02:00"},
+                        )
+                    )
+                assert (
+                    locked.scalar(text("select status from twiggy.orders where id=:order"), ids)
+                    == "PLACED"
+                )
             deadline = time.monotonic() + 4
             status = None
             while time.monotonic() < deadline:
