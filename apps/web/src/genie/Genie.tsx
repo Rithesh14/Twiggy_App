@@ -14,7 +14,105 @@ import {
 import "./genie.css";
 import { ClaudeCode } from "./ClaudeCode.tsx";
 import { Extras } from "./Extras.tsx";
+import { type OrbState, SignalOrb } from "./SignalOrb.tsx";
 import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
+
+function StatusMark({ status }: { status: Trace["status"] }) {
+  if (status === "pending") {
+    return (
+      <svg
+        className="status-mark status-pending"
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path
+          d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (status === "finished") {
+    return (
+      <svg
+        className="status-mark status-ok"
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="6" fill="var(--ok-bg)" stroke="var(--ok-border)" strokeWidth="1" />
+        <path
+          className="status-check"
+          d="M5.2 8.2 7.2 10.2 11 6"
+          fill="none"
+          stroke="var(--ok-ink)"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (status === "second approval needed") {
+    return (
+      <svg
+        className="status-mark status-warn"
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        aria-hidden="true"
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          fill="var(--warn-bg)"
+          stroke="var(--warn-border)"
+          strokeWidth="1"
+        />
+        <path
+          d="M8 4.8v4M8 11.2v.1"
+          fill="none"
+          stroke="var(--warn-ink)"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      className="status-mark status-err"
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      aria-hidden="true"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="var(--accent-soft)"
+        stroke="var(--accent-border)"
+        strokeWidth="1"
+      />
+      <path
+        d="M5.6 5.6 10.4 10.4M10.4 5.6 5.6 10.4"
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 function Activity({
   traces,
@@ -26,16 +124,20 @@ function Activity({
   past?: boolean;
 }) {
   if (!traces.length) return null;
+  const cls = past ? "past-activity" : active ? "trace is-thinking" : "trace";
   return (
-    <details className={past ? "past-activity" : "trace"} open={active}>
+    <details className={cls} open={active}>
       <summary>
         {active ? "Checking" : "View"} MCP activity · {traces.length}
       </summary>
       {traces.map((t) => (
         <div key={t.call_id} className="spread">
-          <span>
-            {t.purpose}
-            <code>{t.name}</code>
+          <span className="trace-label">
+            <StatusMark status={t.status} />
+            <span>
+              {t.purpose}
+              <code>{t.name}</code>
+            </span>
           </span>
           <small>
             {t.count === undefined ? t.status : `${t.count} ${t.count === 1 ? "match" : "matches"}`}{" "}
@@ -395,6 +497,14 @@ export function Genie({
           : `${cart.items.map((item) => `${item.quantity} times ${item.name}`).join(", ")}. Total ${cart.total} rupees. Estimated delivery ${cart.eta_minutes} minutes. Do you confirm?`
         : "",
   });
+  const orbState: OrbState = voice.speaking
+    ? "speaking"
+    : voice.listening
+      ? "listening"
+      : active
+        ? "thinking"
+        : "idle";
+  const speechActive = !!(voice.liveFinal || voice.liveInterim);
   return (
     <section className="genie" aria-label="Genie ordering">
       <header className="prefs">
@@ -518,23 +628,7 @@ export function Genie({
         <section className="chat surface" aria-label="Conversation">
           <div className="spread channel">
             <div className="choices">
-              <span className="avatar" aria-hidden="true">
-                <svg
-                  aria-hidden="true"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M4 13h16a8 8 0 0 1-16 0Z" />
-                  <path d="M12 5v4" />
-                  <path d="M8 20h8" />
-                </svg>
-              </span>
+              <SignalOrb state={orbState} size="sm" speechActive={speechActive} />
               <h2>Chat with Genie</h2>
               {badge && <span className={`status-pill ${badge.tone}`}>{badge.label}</span>}
             </div>

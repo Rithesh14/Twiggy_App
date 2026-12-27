@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SignalOrb } from "./SignalOrb.tsx";
 
 type Listener = {
   processLocally?: boolean;
@@ -463,24 +464,57 @@ export function useVoice({
 export function VoiceStatus({ voice }: { voice: VoiceController }) {
   if (voice.listening) {
     const hasWords = !!(voice.liveFinal || voice.liveInterim);
+    const modeLabel = voice.localStatus === "available" ? "On-device listening" : "Listening";
     return (
-      <div className="voice-live">
-        <span className="voice-dot" aria-hidden="true" />
-        <p className="voice-stream">
-          {hasWords ? (
-            <>
-              <span>{voice.liveFinal}</span>
-              {voice.liveFinal && voice.liveInterim ? " " : ""}
-              {voice.liveInterim && <span className="voice-interim">{voice.liveInterim}</span>}
-              <span className="voice-caret" aria-hidden="true" />
-            </>
-          ) : (
-            <span className="voice-interim">Listening…</span>
-          )}
-        </p>
-        <button type="button" className="link voice-cancel" onClick={voice.cancel}>
-          Cancel
+      <div className="voice-live" data-mode="listening">
+        <button
+          type="button"
+          className="voice-orb-btn"
+          aria-label="Finish speaking and fill draft"
+          title="Tap to finish"
+          onClick={voice.toggle}
+        >
+          <SignalOrb state="listening" size="lg" speechActive={hasWords} />
         </button>
+        <div className="voice-live-copy">
+          <div className="spread voice-live-head">
+            <small className="voice-live-label">{modeLabel}</small>
+            <button type="button" className="link voice-cancel" onClick={voice.cancel}>
+              Cancel
+            </button>
+          </div>
+          <p className="voice-stream">
+            {hasWords ? (
+              <>
+                <span>{voice.liveFinal}</span>
+                {voice.liveFinal && voice.liveInterim ? " " : ""}
+                {voice.liveInterim && <span className="voice-interim">{voice.liveInterim}</span>}
+                <span className="voice-caret" aria-hidden="true" />
+              </>
+            ) : (
+              <span className="voice-interim">Speak naturally in Hinglish or Hindi…</span>
+            )}
+          </p>
+        </div>
+      </div>
+    );
+  }
+  if (voice.speaking) {
+    return (
+      <div className="voice-live" data-mode="speaking">
+        <button
+          type="button"
+          className="voice-orb-btn"
+          aria-label="Stop reading order preview"
+          title="Tap to mute"
+          onClick={voice.toggleSpeak}
+        >
+          <SignalOrb state="speaking" size="lg" speechActive />
+        </button>
+        <div className="voice-live-copy">
+          <small className="voice-live-label">Reading order preview</small>
+          <p className="voice-stream voice-interim">Tap the orb or Mute to stop playback.</p>
+        </div>
       </div>
     );
   }
