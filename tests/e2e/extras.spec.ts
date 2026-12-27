@@ -346,10 +346,10 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   const langSelect = page.getByLabel("Speech language");
   const mic = page.getByRole("button", { name: "Start voice input" });
 
-  // Only Hinglish and Hindi are offered; Hinglish is default.
+  // Only Hinglish and Hindi are offered; Hinglish is default; no orb in the chat header.
   await expect(langSelect.locator("option")).toHaveText(["Hinglish", "हिन्दी (भारत)"]);
   await expect(langSelect).toHaveValue("hinglish");
-  await expect(page.locator('.channel .signal-orb[data-state="idle"]')).toBeVisible();
+  await expect(page.locator(".channel .signal-orb")).toHaveCount(0);
 
   // Claude Code modal exposes safe PowerShell & Bash MCP setup commands.
   await page.getByRole("button", { name: "Claude Code" }).click();
@@ -376,7 +376,6 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   // Live streaming Hindi words appear immediately with the focal Signal Orb and commit on Stop.
   await page.evaluate(() => sessionStorage.setItem("mode", "stream"));
   await mic.click();
-  await expect(page.locator('.channel .signal-orb[data-state="listening"]')).toBeVisible();
   const stageOrb = page.locator('.voice-live .signal-orb[data-state="listening"]');
   await expect(stageOrb).toBeVisible();
   const orbBox = await stageOrb.boundingBox();
@@ -385,7 +384,7 @@ test("single mic button streams, prefers on-device speech and commits on hung st
   await expect(input).toHaveValue("");
   await page.getByRole("button", { name: "Stop listening" }).click();
   await expect(input).toHaveValue("दो मसाला डोसा");
-  await expect(page.locator('.channel .signal-orb[data-state="idle"]')).toBeVisible();
+  await expect(page.locator(".voice-live")).toHaveCount(0);
   expect(
     JSON.parse((await page.evaluate(() => sessionStorage.getItem("speechConfig"))) ?? "{}"),
   ).toEqual({

@@ -1,15 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking";
 
 const VERT = `#version 300 es
 precision highp float;
-const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
 out vec2 vUv;
 void main() {
-  vec2 p = P[gl_VertexID];
-  vUv = p * 0.5 + 0.5;
-  gl_Position = vec4(p, 0.0, 1.0);
+  vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = uv;
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
 
@@ -410,6 +409,9 @@ export function SignalOrb({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const propsRef = useRef({ state, speechActive, levelRef, speechTick });
   propsRef.current = { state, speechActive, levelRef, speechTick };
+  // Separate <canvas> per backend: HTML5 forbids calling getContext("2d") on a canvas
+  // after getContext("webgl2") has returned non-null, even if shader compilation failed.
+  const [renderer, setRenderer] = useState<"webgl2" | "2d">("webgl2");
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -434,15 +436,7 @@ export function SignalOrb({
       return px;
     };
 
-    const gl = canvas.getContext("webgl2", {
-      alpha: true,
-      antialias: true,
-      premultipliedAlpha: true,
-      powerPreference: "low-power",
-    });
-    const program = gl ? createProgram(gl) : null;
-
-    if (!gl || !program) {
+    if (renderer === "2d") {
       const ctx = canvas.getContext("2d");
       if (!ctx) {
         reduceQuery.removeEventListener("change", onReduce);
@@ -506,6 +500,25 @@ export function SignalOrb({
         observer?.disconnect();
         reduceQuery.removeEventListener("change", onReduce);
       };
+    }
+
+    let gl: WebGL2RenderingContext | null = null;
+    try {
+      gl = canvas.getContext("webgl2", {
+        alpha: true,
+        antialias: true,
+        premultipliedAlpha: true,
+        powerPreference: "low-power",
+      });
+    } catch {
+      gl = null;
+    }
+    const program = gl ? createProgram(gl) : null;
+
+    if (!gl || !program) {
+      reduceQuery.removeEventListener("change", onReduce);
+      setRenderer("2d");
+      return;
     }
 
     const loc = {
@@ -606,16 +619,9 @@ export function SignalOrb({
       lost = true;
       cancelAnimationFrame(raf);
       delete canvas.dataset.ready;
-    };
-    const onRestored = () => {
-      lost = false;
-      resizeGl();
-      canvas.dataset.ready = "";
-      last = performance.now();
-      raf = requestAnimationFrame(render);
+      setRenderer("2d");
     };
     canvas.addEventListener("webglcontextlost", onLost);
-    canvas.addEventListener("webglcontextrestored", onRestored);
 
     raf = requestAnimationFrame(render);
 
@@ -624,11 +630,10 @@ export function SignalOrb({
       observer?.disconnect();
       reduceQuery.removeEventListener("change", onReduce);
       canvas.removeEventListener("webglcontextlost", onLost);
-      canvas.removeEventListener("webglcontextrestored", onRestored);
       gl.deleteVertexArray(vao);
       gl.deleteProgram(program);
     };
-  }, [size]);
+  }, [size, renderer]);
 
   return (
     <span
@@ -639,7 +644,7 @@ export function SignalOrb({
       aria-hidden="true"
     >
       <span className="signal-orb__glow" />
-      <canvas ref={canvasRef} className="signal-orb__surface" />
+      <canvas key={renderer} ref={canvasRef} className="signal-orb__surface" />
     </span>
   );
 }

@@ -78,7 +78,7 @@ def register_chat(
     @app.post("/api/voice/transcribe")
     async def transcribe_voice(r: Request) -> JSONResponse:
         actor, _ = await authorize(r)
-        limits.check(r, 15, subject=str(actor))
+        limits.check(r, 30, subject=str(actor))
         if google is None:
             return JSONResponse(
                 {"ok": False, "reason": "disabled"}, headers={"Cache-Control": "no-store"}

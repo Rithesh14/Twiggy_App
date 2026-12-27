@@ -16,7 +16,6 @@ import "./genie.css";
 import { ClaudeCode } from "./ClaudeCode.tsx";
 import { OrderEstimate } from "./OrderEstimate.tsx";
 import { Extras } from "./Extras.tsx";
-import { type OrbState, SignalOrb } from "./SignalOrb.tsx";
 import { VoiceButton, VoiceMeta, VoiceStatus, useVoice } from "./Voice.tsx";
 
 function StatusMark({ status }: { status: Trace["status"] }) {
@@ -549,14 +548,6 @@ export function Genie({
           : `${cart.items.map((item) => `${item.quantity} times ${item.name}`).join(", ")}. Total ${cart.total} rupees. Estimated delivery ${cart.eta_minutes} minutes. Do you confirm?`
         : "",
   });
-  const orbState: OrbState = voice.speaking
-    ? "speaking"
-    : voice.listening
-      ? "listening"
-      : active
-        ? "thinking"
-        : "idle";
-  const speechActive = !!(voice.liveFinal || voice.liveInterim);
   return (
     <section className="genie" aria-label="Genie ordering">
       <header className="prefs">
@@ -689,13 +680,6 @@ export function Genie({
         <section className="chat surface" aria-label="Conversation">
           <div className="spread channel">
             <div className="choices">
-              <SignalOrb
-                state={orbState}
-                size="sm"
-                speechActive={speechActive}
-                levelRef={voice.audioLevelRef}
-                speechTick={voice.speechTick}
-              />
               <h2>Chat with Genie</h2>
               {badge && <span className={`status-pill ${badge.tone}`}>{badge.label}</span>}
             </div>
